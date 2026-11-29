@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/test/java/com/eurobuddha/pandapools/PoolTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/test/java/com/eurobuddha/pandapools/PoolTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import static org.junit.Assert.assertEquals;
@@ -47,6 +47,30 @@ public class PoolTest {
         assertTrue(p.reserveAge(1000 + PoolRefresher.REFRESH_BLOCKS - 1) <= PoolRefresher.REFRESH_BLOCKS);
         assertTrue(p.reserveAge(1000 + PoolRefresher.REFRESH_BLOCKS + 1) > PoolRefresher.REFRESH_BLOCKS);
         assertTrue("refresh margin sits safely under the ~1700-block cascade", PoolRefresher.REFRESH_BLOCKS < 1700);
+    }
+
+    @Test public void overlappingSweepsCanOnlyStartOneConfirmedPool() {
+        Pool first = funded(), second = funded(), held = funded(), retired = funded();
+        first.address = "0x10"; second.address = "0x11"; held.address = "0x12"; retired.address = "0x13";
+        held.signingStateUnverified = true; retired.retired = true;
+        java.util.List<Pool> pools = java.util.Arrays.asList(first, second, held, retired);
+        for (Pool pool : pools) { pool.reserveBlockM = 1; pool.reserveBlockT = 1999; }
+        try (org.mockito.MockedConstruction<PoolManager> mocks = org.mockito.Mockito.mockConstruction(PoolManager.class)) {
+            PoolRefresher foreground = new PoolRefresher(null);
+            PoolRefresher background = new PoolRefresher(null);
+            java.util.List<Integer> completed = new java.util.ArrayList<>();
+            foreground.refreshAging(pools, 2000, completed::add);
+            org.mockito.ArgumentCaptor<Pool> picked = org.mockito.ArgumentCaptor.forClass(Pool.class);
+            org.mockito.ArgumentCaptor<PoolManager.Result> callback = org.mockito.ArgumentCaptor.forClass(PoolManager.Result.class);
+            org.mockito.Mockito.verify(mocks.constructed().get(0)).refresh(picked.capture(), callback.capture());
+            try {
+                assertTrue(picked.getValue() == first || picked.getValue() == second);
+                background.refreshAging(pools, 2000, completed::add);
+                org.mockito.Mockito.verifyNoInteractions(mocks.constructed().get(1));
+                assertEquals(java.util.Collections.singletonList(0), completed);
+            } finally { callback.getValue().onFailed("test finished"); }
+            assertEquals(java.util.Arrays.asList(0, 0), completed);
+        }
     }
 
     @Test public void spotPriceIsTokenPerMinima() {

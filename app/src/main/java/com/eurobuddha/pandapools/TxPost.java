@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/TxPost.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/main/java/com/eurobuddha/pandapools/TxPost.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONObject;
@@ -97,6 +97,11 @@ public final class TxPost {
 
     static void checkThenPost(NodeApi node, String txid, List<String> cmdsThroughBasics, List<String> ownerKeys,
                               BeforePost beforePost, Done done) {
+        checkThenPost(node, txid, cmdsThroughBasics, ownerKeys, null, beforePost, done);
+    }
+
+    static void checkThenPost(NodeApi node, String txid, List<String> cmdsThroughBasics, List<String> ownerKeys,
+                              BeforePost beforeSign, BeforePost beforePost, Done done) {
         // Both scans go through the shared Cmd parser, which refuses a duplicated parameter instead of
         // resolving it. This layer LOCKS the coins and authorises the signature; CmdChain verifies them at the
         // signature boundary. The two must never disagree about which coins a command spends.
@@ -128,15 +133,15 @@ public final class TxPost {
             if (!blocked.isEmpty()) { gatedDone.fail("Nothing was posted.\n\n" + OwnerKeyRecovery.worst(blocked).message()); return; }
             CoinLock.checkAvailable(node::cmd,inputIds,0,available->{
                 if(!available){gatedDone.fail("An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed.");return;}
-                runChain(node, txid, cmdsThroughBasics, beforePost, gatedDone);
+                runChain(node, txid, cmdsThroughBasics, beforeSign, beforePost, gatedDone);
             });
         }));
     }
 
-    private static void runChain(NodeApi node, String txid, List<String> cmdsThroughBasics, BeforePost beforePost, Done done) {
+    private static void runChain(NodeApi node, String txid, List<String> cmdsThroughBasics, BeforePost beforeSign, BeforePost beforePost, Done done) {
         List<String> cmds = new ArrayList<>(cmdsThroughBasics);
         cmds.add("txncheck id:" + txid);
-        CmdChain.run(node, cmds, "txndelete id:" + txid, new CmdChain.Done() {
+        CmdChain.Done checked = new CmdChain.Done() {
             @Override public void ok(JSONObject last) {
                 String invalid = checkFailure(last);
                 if (invalid != null) {
@@ -175,7 +180,10 @@ public final class TxPost {
                 });
             }
             @Override public void fail(String message) { done.fail(message); }
-        });
+        };
+        String cleanup = "txndelete id:" + txid;
+        if (beforeSign == null) CmdChain.run(node, cmds, cleanup, checked);
+        else CmdChain.run(node, cmds, cleanup, beforeSign, checked);
     }
 
     static String checkFailure(JSONObject reply) {

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/test/java/com/eurobuddha/pandapools/FundingCoinsTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/test/java/com/eurobuddha/pandapools/FundingCoinsTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONArray;
@@ -42,6 +42,27 @@ public class FundingCoinsTest {
         assertNull(result.error); assertEquals("0xbb", result.coins.get(0).coinid); assertEquals(1, result.coins.size());
         assertTrue(calls.get(1).contains("coinage:3")); assertTrue(calls.get(1).contains("checkmempool:true"));
     }
+    @Test public void beaconSelectsSmallestConfirmedSufficientCoinFromAllSafeSlices() throws Exception {
+        Result result = new Result();
+        JSONArray first = new JSONArray().put(coin("0xa1", "0x11", "100").put("spent", false));
+        JSONArray second = new JSONArray().put(coin("0xa2", "0x22", "0.01").put("spent", false))
+                .put(coin("0xa3", "0x22", "1.01").put("spent", false)).put(coin("0xa4", "0x22", "1"));
+        FundingCoins.select((cmd, cb) -> {
+            if (cmd.equals("balance tokenid:0x00")) cb.onResult(balance(10));
+            else if (cmd.equals("keys")) cb.onResult(ok(new TestJson().put("keys", new JSONArray()
+                    .put(new TestJson().put("publickey", "0xaa")).put(new TestJson().put("publickey", "0xbb")))));
+            else if (cmd.startsWith("runscript")) cb.onResult(ok(new TestJson().put("parseok", true)
+                    .put("script", new TestJson().put("address", cmd.contains("0xaa") ? "0x11" : "0x22"))));
+            else if (cmd.startsWith("balance")) cb.onResult(balance(5));
+            else if (cmd.endsWith("address:0x11")) cb.onResult(ok(first));
+            else if (cmd.endsWith("address:0x22")) cb.onResult(ok(second));
+            else fail(cmd);
+        }, "0x00", BigDecimal.ONE, null, true, result);
+        assertNull(result.error);
+        assertEquals(1, result.coins.size());
+        assertEquals("0xa3", result.coins.get(0).coinid);
+    }
+
     @Test public void largeAddressNeverIssuesItsCoinList() throws Exception {
         Result result = new Result(); List<String> calls = new ArrayList<>();
         FundingCoins.select((cmd, cb) -> {

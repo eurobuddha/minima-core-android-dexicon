@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/PoolRefresher.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/main/java/com/eurobuddha/pandapools/PoolRefresher.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import android.content.Context;
@@ -37,7 +37,7 @@ public class PoolRefresher {
      *  refresh also re-posts the beacon so a maintained pool's beacon stays well inside REANNOUNCE_DEPTH too. */
     public static final int REFRESH_BLOCKS = 900;
     /** Per-run cap so a node with many pools doesn't fire a burst of PoW at once; later runs cover the rest. */
-    private static final int MAX_PER_RUN = 8;
+    private static final java.util.concurrent.atomic.AtomicBoolean IN_FLIGHT = new java.util.concurrent.atomic.AtomicBoolean();
     /** A refresh takes ~a block or two to confirm; until then the reserves still read as old, so a second trigger
      *  (foreground + background overlapping) would refresh the SAME pool again — one wins at consensus, the other
      *  wastes PoW. Skip a pool refreshed within this window. Far shorter than the next legitimate refresh (~16h), so
@@ -67,8 +67,8 @@ public class PoolRefresher {
         List<Pool> aging = new ArrayList<>();
         if (ownFunded != null)
             for (Pool p : ownFunded)
-                if (ReserveRecovery.completeReserves(p) && !p.signingStateUnverified && p.address != null && !refreshedRecently(p.address, now)
-                        && (p.reserveBlock <= 0 || p.reserveAge(chainBlock) > REFRESH_BLOCKS)) aging.add(p);
+                if (ReserveRecovery.completeReserves(p) && !p.signingStateUnverified && !p.retired && p.address != null && !refreshedRecently(p.address, now)
+                        && (Math.min(p.reserveBlockM, p.reserveBlockT) <= 0 || chainBlock - Math.min(p.reserveBlockM, p.reserveBlockT) > REFRESH_BLOCKS)) aging.add(p);
         post(aging, cb);
     }
 
@@ -190,18 +190,28 @@ public class PoolRefresher {
     }
 
     private void post(List<Pool> aging, final Listener cb) {
-        if (aging.isEmpty()) { cb.onRefreshed(0); return; }
-        if (aging.size() > MAX_PER_RUN) { Collections.shuffle(aging); aging = new ArrayList<>(aging.subList(0, MAX_PER_RUN)); }
-        final AtomicInteger pending = new AtomicInteger(aging.size());
-        final AtomicInteger posted = new AtomicInteger(0);
-        for (final Pool p : aging) {
-            RECENT.put(p.address.toLowerCase(), System.currentTimeMillis());   // reserve the slot before posting (blocks a concurrent double-fire)
-            mgr.refresh(p, new PoolManager.Result() {
-                @Override public void onPosted(String txpowid) { posted.incrementAndGet(); tick(); }
-                @Override public void onFailed(String message) { RECENT.remove(p.address.toLowerCase()); tick(); }   // failed → allow a retry next cycle
-                private void tick() { if (pending.decrementAndGet() == 0) cb.onRefreshed(posted.get()); }
-            });
+        if (aging.isEmpty() || !IN_FLIGHT.compareAndSet(false, true)) { cb.onRefreshed(0); return; }
+        Collections.shuffle(aging);
+        Pool pool = aging.get(0);
+        String address = pool.address.toLowerCase(java.util.Locale.ROOT);
+        long now = System.currentTimeMillis();
+        if (refreshedRecently(address, now)) {
+            IN_FLIGHT.set(false);
+            cb.onRefreshed(0);
+            return;
         }
+        RECENT.put(address, now);
+        mgr.refresh(pool, new PoolManager.Result() {
+            public void onPosted(String txpowid) {
+                IN_FLIGHT.set(false);
+                cb.onRefreshed(1);
+            }
+            public void onFailed(String message) {
+                RECENT.remove(address);
+                IN_FLIGHT.set(false);
+                cb.onRefreshed(0);
+            }
+        });
     }
 
     private static int parseBlock(JSONObject j) {

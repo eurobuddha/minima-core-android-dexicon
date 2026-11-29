@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/PoolManager.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/main/java/com/eurobuddha/pandapools/PoolManager.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONArray;
@@ -81,7 +81,43 @@ public class PoolManager {
 
     /** (Re-)register an own pool's covenant so the node tracks its coins. Idempotent. */
     static void retrack(NodeApi node, Pool p, NodeApi.Cb cb) {
-        node.cmd("newscript trackall:true script:" + Util.scriptArg(p.covenantScript), cb);
+        if (p == null || !FundingCoins.hex(p.address) || !PoolCovenant.validParams(p.opk, p.oadr, p.tok, p.kmin)) {
+            cb.onError("Incomplete pool recipe."); return;
+        }
+        String script = isEmpty(p.covenantScript) ? PoolCovenant.script(p.opk, p.oadr, p.tok, p.kmin) : p.covenantScript;
+        if (!PoolCovenant.matches(script, p.opk, p.oadr, p.tok, p.kmin)) { cb.onError("Invalid pool covenant."); return; }
+        String canonical = "0x" + p.address.substring(2).toUpperCase(java.util.Locale.ROOT);
+        node.cmd("scripts address:" + canonical, new NodeApi.Cb() {
+            public void onError(String message) { cb.onError(message); }
+            public void onResult(JSONObject j) {
+                if (j == null || Boolean.TRUE.equals(j.opt("pending"))) { cb.onError("Pool tracking is unknown."); return; }
+                JSONObject row = j.optJSONObject("response");
+                boolean contract = contractRow(j, row, canonical);
+                if (contract && (!row.has("track") || Boolean.TRUE.equals(row.opt("track")))) { cb.onResult(j); return; }
+                boolean absent = Boolean.FALSE.equals(j.opt("status")) &&
+                        j.optString("error", "").matches("(?:.*: )?Script with that address not found");
+                if (!absent && !(contract && Boolean.FALSE.equals(row.opt("track")))) { cb.onError("Pool tracking is unknown."); return; }
+                new PoolManager(node).deriveAddress(script, new AddrCb() {
+                    public void fail(String message) { cb.onError(message); }
+                    public void ok(String address, String mx) {
+                        if (!canonical.equalsIgnoreCase(address)) { cb.onError("Pool covenant address mismatch."); return; }
+                        node.cmd("newscript trackall:true script:" + Util.scriptArg(script), new NodeApi.Cb() {
+                            public void onError(String message) { cb.onError(message); }
+                            public void onResult(JSONObject result) {
+                                JSONObject tracked = result == null ? null : result.optJSONObject("response");
+                                if (contractRow(result, tracked, canonical) && Boolean.TRUE.equals(tracked.opt("track"))) cb.onResult(result);
+                                else cb.onError("Could not confirm pool tracking.");
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    private static boolean contractRow(JSONObject reply, JSONObject row, String address) {
+        return reply != null && Boolean.TRUE.equals(reply.opt("status")) && !Boolean.TRUE.equals(reply.opt("pending"))
+                && row != null && Boolean.FALSE.equals(row.opt("simple")) && address.equalsIgnoreCase(row.optString("address"));
     }
 
     /** Create a MINIMA/token pool seeded with x0 MINIMA and y0 token. Mints a fresh owner key+address. */
@@ -652,9 +688,39 @@ public class PoolManager {
         if (p != null && Handover.keptByDexicon(node.context(), p.address)) { cb.onFailed(KEPT_BY_DEXICON); return; }
         if (p == null || !p.funded() || isEmpty(p.opk) || isEmpty(p.address) || isEmpty(p.tok) || isEmpty(p.oadr)
                 || isEmpty(p.coinidM) || isEmpty(p.coinidT)) { cb.onFailed("incomplete pool record"); return; }
+        if (!refreshOwnerCurrent(p) || !CoinLock.loadPosted(node.context())) { cb.onFailed("Pool ownership or input claims could not be verified."); return; }
+        retrack(node, p, new NodeApi.Cb() {
+            public void onError(String message) { cb.onFailed(message); }
+            public void onResult(JSONObject reply) {
+                readRefreshMode(mode -> {
+                    if (mode == BlockOwnerRecovery.Mode.UNKNOWN || !refreshOwnerCurrent(p)) { cb.onFailed("Pool signing state is unknown."); return; }
+                    fundRefresh(p, mode, cb);
+                });
+            }
+        });
+    }
+
+    private boolean refreshOwnerCurrent(Pool pool) {
+        if (Handover.keptByDexicon(node.context(), pool.address)) return false;
+        for (Pool saved : OwnPoolStore.active(node.context())) {
+            if (pool.address.equalsIgnoreCase(saved.address) && !saved.signingStateUnverified
+                    && pool.opk.equalsIgnoreCase(saved.opk) && pool.oadr.equalsIgnoreCase(saved.oadr)
+                    && pool.tok.equalsIgnoreCase(saved.tok) && pool.kmin != null && pool.kmin.equals(saved.kmin)) return true;
+        }
+        return false;
+    }
+
+    private void readRefreshMode(java.util.function.Consumer<BlockOwnerRecovery.Mode> done) {
+        node.cmd(BlockOwnerRecovery.MODE_COMMAND, new NodeApi.Cb() {
+            public void onError(String message) { done.accept(BlockOwnerRecovery.Mode.UNKNOWN); }
+            public void onResult(JSONObject reply) { done.accept(BlockOwnerRecovery.mode(reply)); }
+        });
+    }
+
+    private void fundRefresh(Pool p, BlockOwnerRecovery.Mode initialMode, Result cb) {
         final String tokArg = " tokenid:" + p.tok;
         // a tiny MINIMA funding coin for the beacon dust (excludes the pool's own address — never a pool coin)
-        selectCoins(Util.MINIMA_TOKENID, ANNOUNCE_DUST, p.address, p.oadr, new SelCb() {
+        selectCoins(Util.MINIMA_TOKENID, ANNOUNCE_DUST, p.address, p.oadr, true, new SelCb() {
             @Override public void ok(List<Coin> mfunds, BigDecimal msum) {
                 String txid = "pprefresh_" + tag();
                 List<String> cmds = new ArrayList<>();
@@ -673,7 +739,11 @@ public class PoolManager {
                 if (change.signum() > 0)
                     cmds.add("txnoutput id:" + txid + " amount:" + amt(change) + " address:" + chg + " storestate:false");
                 addAnnounceState(cmds, txid, p);
-                ownerSignPost(txid, p.opk, cmds, cb);   // txnsign auto (funding) + txnsign $OPK (owner grow branch)
+                TxPost.BeforePost stillOwned = (proceed, fail) -> readRefreshMode(mode -> {
+                    if (mode == initialMode && refreshOwnerCurrent(p)) proceed.run();
+                    else fail.accept("The pool owner or wallet signing mode changed during refresh.");
+                });
+                ownerSignPost(txid, p.opk, cmds, true, stillOwned, stillOwned, cb);
             }
             @Override public void fail(String message) { cb.onFailed(message); }
         });
@@ -692,6 +762,11 @@ public class PoolManager {
     }
 
     private void ownerSignPost(String txid, String opk, List<String> cmds, boolean fundingSignature, TxPost.BeforePost beforePost, Result cb) {
+        ownerSignPost(txid, opk, cmds, fundingSignature, null, beforePost, cb);
+    }
+
+    private void ownerSignPost(String txid, String opk, List<String> cmds, boolean fundingSignature,
+                               TxPost.BeforePost beforeSign, TxPost.BeforePost beforePost, Result cb) {
         // Append the signing lines BEFORE the pre-flight, so the pre-flight judges the transaction that will
         // actually run. A check against a half-built list cannot evaluate an exit exemption — whose whole
         // premise is verifying the real command list — and would refuse a permitted close.
@@ -702,7 +777,7 @@ public class PoolManager {
             if (!blocked.isEmpty()) {
                 cb.onFailed("Nothing was posted.\n\n" + OwnerKeyRecovery.worst(blocked).message()); return;
             }
-            TxPost.checkThenPost(node, txid, cmds, java.util.Collections.emptyList(), beforePost, new TxPost.Done() {
+            TxPost.checkThenPost(node, txid, cmds, java.util.Collections.emptyList(), beforeSign, beforePost, new TxPost.Done() {
                 @Override public void ok(String txpowid) { cb.onPosted(txpowid); }
                 @Override public void fail(String message) { cb.onFailed(message); }
             });
@@ -747,7 +822,7 @@ public class PoolManager {
                 JSONObject sc = resp != null ? resp.optJSONObject("script") : null;
                 String a = sc != null ? sc.optString("address", "") : "";
                 String mx = sc != null ? sc.optString("mxaddress", "") : "";
-                if (!TxPost.truthy(j, "status") || !FundingCoins.hex(a)) { cb.fail("could not derive the pool address"); return; }
+                if (!TxPost.truthy(j, "status") || TxPost.truthy(j, "pending") || !FundingCoins.hex(a)) { cb.fail("could not derive the pool address"); return; }
                 if (!parseok) { cb.fail("the pool covenant failed to compile (parse error) — aborted before "
                         + "any funds moved, to protect your coins"); return; }
                 cb.ok(a, mx);
@@ -774,11 +849,15 @@ public class PoolManager {
      * coin, because for beacon dust the first coin always covers {@code need}.
      */
     private void selectCoins(String tokenid, BigDecimal need, String excludeAddress, String ownerAddress, SelCb cb) {
+        selectCoins(tokenid, need, excludeAddress, ownerAddress, false, cb);
+    }
+
+    private void selectCoins(String tokenid, BigDecimal need, String excludeAddress, String ownerAddress, boolean singleBeaconCoin, SelCb cb) {
         java.util.Set<String> exclude = new java.util.HashSet<>();
         exclude.addAll(OwnPoolStore.ownerAddresses(node.context()));
         if (excludeAddress != null) exclude.add(excludeAddress);
         if (ownerAddress != null) exclude.add(ownerAddress);
-        FundingCoins.select(node::cmd, tokenid, need, exclude, new FundingCoins.Done() {
+        FundingCoins.select(node::cmd, tokenid, need, exclude, singleBeaconCoin, new FundingCoins.Done() {
             @Override public void ok(List<Coin> coins, BigDecimal sum) { cb.ok(coins, sum); }
             @Override public void fail(String message) { cb.fail(message); }
         });

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/CmdChain.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/main/java/com/eurobuddha/pandapools/CmdChain.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONObject;
@@ -21,10 +21,14 @@ public final class CmdChain {
     private CmdChain() {}
 
     public static void run(NodeApi node, List<String> cmds, String cleanupOnFail, Done done) {
-        step(node, cmds, 0, cleanupOnFail, done);
+        run(node, cmds, cleanupOnFail, null, done);
     }
 
-    private static void step(NodeApi node, List<String> cmds, int i, String cleanup, Done done) {
+    static void run(NodeApi node, List<String> cmds, String cleanupOnFail, TxPost.BeforePost beforeSign, Done done) {
+        step(node, cmds, 0, cleanupOnFail, beforeSign, done);
+    }
+
+    private static void step(NodeApi node, List<String> cmds, int i, String cleanup, TxPost.BeforePost beforeSign, Done done) {
         if (i >= cmds.size()) { done.ok(null); return; }
         if (Cmd.is(cmds.get(i), "txnsign")) {
             // Inputs are read with the SHARED parser (Cmd), which refuses a duplicated parameter rather than
@@ -38,12 +42,14 @@ public final class CmdChain {
             }
             OwnerKeyRecovery.checkSignature(node::cmd, () -> OwnPoolStore.all(node.context()), cmds, ids, signer, error -> {
                 if (error != null) fail(node, cleanup, done, error);
-                else execute(node, cmds, i, cleanup, done);
+                else if (beforeSign == null) execute(node, cmds, i, cleanup, null, done);
+                else beforeSign.prepare(() -> execute(node, cmds, i, cleanup, beforeSign, done),
+                        message -> fail(node, cleanup, done, message));
             });
-        } else execute(node, cmds, i, cleanup, done);
+        } else execute(node, cmds, i, cleanup, beforeSign, done);
     }
 
-    private static void execute(NodeApi node, List<String> cmds, int i, String cleanup, Done done) {
+    private static void execute(NodeApi node, List<String> cmds, int i, String cleanup, TxPost.BeforePost beforeSign, Done done) {
         final boolean last = (i == cmds.size() - 1);
         node.cmd(cmds.get(i), new NodeApi.Cb() {
             @Override public void onResult(JSONObject json) {
@@ -52,7 +58,7 @@ public final class CmdChain {
                     return;
                 }
                 if (last) { done.ok(json); return; }
-                step(node, cmds, i + 1, cleanup, done);
+                step(node, cmds, i + 1, cleanup, beforeSign, done);
             }
             @Override public void onError(String message) {
                 fail(node, cleanup, done, message);
