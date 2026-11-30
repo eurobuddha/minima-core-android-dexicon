@@ -231,7 +231,8 @@ public final class MarketTab extends LinearLayout {
         LinearLayout box = new LinearLayout(act); box.setOrientation(LinearLayout.VERTICAL);
         int pd = Design.dp(act, 20); box.setPadding(pd, Design.dp(act, 12), pd, Design.dp(act, 4));
         TextView info = Ui.text(act, (sell ? "Sell " + c + " → " + sym : "Buy " + c + " ← " + sym) + "\nPrice: " + fmtPrice(price) + " " + sym + " per " + c
-                + "\nThis level: up to " + abbrev(cap) + " " + c + (min > 0 ? "\nMin: " + fmtPrice(min) + " " + c : ""), 13f, Design.DIM(), Design.sans());
+                + "\nThis level: up to " + abbrev(cap) + " " + c + (min > 0 ? "\nMin: " + fmtPrice(min) + " " + c : "")
+                + "\nSmallest swap: $" + Order.usdText(Order.TAKE_MIN_USD) + " of USDT" + lastSeenLine(maker), 13f, Design.DIM(), Design.sans());
         info.setPadding(0, 0, 0, Design.dp(act, 10));
         box.addView(info);
         final EditText amt = new EditText(act);
@@ -265,6 +266,8 @@ public final class MarketTab extends LinearLayout {
             double m = DoorPlan.parseD(raw, 0);
             if (m > cap + 1e-9) { bad(out, "This level takes up to " + abbrev(cap) + " " + c + " — more will be auto-declined"); return; }
             if (min > 0 && m < min) { bad(out, "Below the maker's minimum (" + fmtPrice(min) + " " + c + ")"); return; }
+            String small = DoorPlan.smallTake(DoorPlan.computeUsdt(raw, price));   // AtomiX 0.2.50: the take minimum, up front
+            if (small != null) { bad(out, small); return; }
             if (market != host.market()) { bad(out, "The market was switched — tap the level again."); return; }
             Map<String, Order> one = new java.util.HashMap<>();
             for (Map.Entry<String, Order> e : host.book(market).entrySet()) if (e.getValue() == maker) one.put(e.getKey(), maker);
@@ -272,7 +275,8 @@ public final class MarketTab extends LinearLayout {
             DoorPlan.Best q = DoorPlan.bestMakers(one, host.myPublicId(market));
             double slip = sell ? 0 : Math.max(0, price / q.bestAsk - 1);   // a buy fills at or below the tapped price
             DoorPlan.Plan plan = DoorPlan.buildSweepPlan(one, sell, raw, slip, host.myPublicId(market));
-            if (plan.legs.isEmpty()) { bad(out, "below-min".equals(plan.stopReason) ? "That's below the maker's minimum trade size." : "That level can't fill this right now."); return; }
+            if (plan.legs.isEmpty()) { bad(out, "below-min".equals(plan.stopReason) ? "That's below the maker's minimum trade size."
+                    : "below-take-min".equals(plan.stopReason) ? plan.smallTake : "That level can't fill this right now."); return; }
             // AtomiX takes the tapped level: never a part priced worse than the tap (a sell could add a dust part at a lower
             // bid), never a partial fill passed off as the whole
             for (DoorPlan.Leg leg : plan.legs)
@@ -292,6 +296,13 @@ public final class MarketTab extends LinearLayout {
         });
     }
     private static void bad(TextView out, String s) { out.setTextColor(Design.RED()); out.setText(s); }
+
+    /** AtomiX lastSeenLine (0.2.51): the maker's coin age at the last book scan, blocks × 50 s, truncated. */
+    static String lastSeenLine(Order maker) {
+        long min = maker.seenMinutesAgo();
+        if (min < 0) return "";
+        return min == 0 ? "\nMaker last seen under a minute ago" : "\nMaker last seen ~" + min + " min ago";
+    }
 
     private LinearLayout quote(String a, String b, int priceColor, boolean best, boolean left) {
         LinearLayout h = new LinearLayout(act);
@@ -557,16 +568,27 @@ public final class MarketTab extends LinearLayout {
 
     private void preview(TextView pv, EditText[][] askRows, EditText[][] bidRows) {
         if (!rowsValid(askRows, bidRows)) { invalid(pv); return; }
-        int nA = 0, nB = 0; double bestAsk = Double.MAX_VALUE, bestBid = 0, sumA = 0, sumB = 0;
-        for (EditText[] r : askRows) { double px = parseD(r[0].getText().toString(), 0), am = parseD(r[1].getText().toString(), 0); if (px > 0 && am > 0) { nA++; sumA += am; bestAsk = Math.min(bestAsk, px); } }
-        for (EditText[] r : bidRows) { double px = parseD(r[0].getText().toString(), 0), am = parseD(r[1].getText().toString(), 0); if (px > 0 && am > 0) { nB++; sumB += am; bestBid = Math.max(bestBid, px); } }
+        // Only levels at or over the make floor ($5) count: the rest are not published (Order.dropUnderFloor) — say so.
+        int nA = 0, nB = 0, under = 0; double bestAsk = Double.MAX_VALUE, bestBid = 0, sumA = 0, sumB = 0;
+        for (EditText[] r : askRows) {
+            double px = parseD(r[0].getText().toString(), 0), am = parseD(r[1].getText().toString(), 0);
+            if (px > 0 && am > 0 && Order.underMakeFloor(am, px)) under++;
+            else if (px > 0 && am > 0) { nA++; sumA += am; bestAsk = Math.min(bestAsk, px); }
+        }
+        for (EditText[] r : bidRows) {
+            double px = parseD(r[0].getText().toString(), 0), am = parseD(r[1].getText().toString(), 0);
+            if (px > 0 && am > 0 && Order.underMakeFloor(am, px)) under++;
+            else if (px > 0 && am > 0) { nB++; sumB += am; bestBid = Math.max(bestBid, px); }
+        }
+        if (under > 0 && nA == 0 && nB == 0) { pv.setText(Order.floorNote(under, true)); pv.setTextColor(Design.RED()); return; }
         if (nA > 0 && nB > 0 && bestBid >= bestAsk) {
             pv.setText("⚠ Crossed — best bid " + fmtPrice(bestBid) + " ≥ best ask " + fmtPrice(bestAsk) + ": you'd sell cheaper than you buy");
             pv.setTextColor(Design.RED()); return;
         }
-        String c = ccy();
+        String c = ccy(), floor = Order.floorNote(under, false);
         pv.setText("BIDS  " + (nB > 0 ? nB + " lvl · best " + fmtPrice(bestBid) + " · " + abbrev(sumB) + " " + c : "none")
-                + "\nASKS  " + (nA > 0 ? nA + " lvl · best " + fmtPrice(bestAsk) + " · " + abbrev(sumA) + " " + c : "none"));
-        pv.setTextColor(Design.DIM());
+                + "\nASKS  " + (nA > 0 ? nA + " lvl · best " + fmtPrice(bestAsk) + " · " + abbrev(sumA) + " " + c : "none")
+                + (floor == null ? "" : "\n" + floor));
+        pv.setTextColor(floor == null ? Design.DIM() : Design.RED());
     }
 }

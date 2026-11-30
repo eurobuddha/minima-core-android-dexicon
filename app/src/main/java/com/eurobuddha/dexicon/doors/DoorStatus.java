@@ -47,6 +47,10 @@ public final class DoorStatus {
         Card c = new Card();
         if (s == null || !"INITIATOR".equals(s.role)) return c;
         String sell = DoorForwards.label(s.sellToken), buy = DoorForwards.label(s.buyToken), st = s.status == null ? "" : s.status;
+        // AtomiX 0.2.52: a row closed as never locked says so, in the node's words when it refused — nothing was locked, so
+        // no "is locked" step, no deadline and no refund button.
+        String never = neverLocked(s, events);
+        if (never != null) { c.add(Kind.WARN, "", never); return c; }
         String makerId = null, notice = null, refundTx = null;
         long lockAt = 0, toldAt = 0, noticeAt = 0, refundSentAt = 0, repricedAt = 0, cancelledAt = 0;
         boolean timedOut = false;
@@ -101,6 +105,11 @@ public final class DoorStatus {
         if (refunded) c.add(Kind.OK, "", s.sellAmount + " " + sell + " is back in " + (s.myLegIsMinima ? "this node’s Minima wallet" : "this node’s Ethereum wallet"));
         if (answer != null && !answer.isEmpty() && !refunded) c.add(Kind.INFO, "", answer);
         return c;
+    }
+
+    /** Why this row was closed as never locked ({@link SwapEngine#neverLockedReason}), or null (AtomiX neverLocked). */
+    public static String neverLocked(SwapDb.Swap s, List<SwapDb.Event> events) {
+        return s == null || !SwapDb.ST_ERROR.equals(s.status) ? null : SwapEngine.neverLockedReason(events);
     }
 
     /** Local HH:mm:ss of an epoch-ms instant; "" when unknown (a time is never invented). */

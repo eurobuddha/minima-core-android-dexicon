@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import org.json.JSONArray;
@@ -32,6 +32,94 @@ public final class Order {
     public static final String[] PAIR_TOKENS = {"USDT"};
 
     public static final int MAX_LEVELS = 6;   // max ladder tranches per side
+
+    /** The owner's rule (30 Nov 2026, "1 dollar minimum execution, $5 minimum market"), in USDT. A book level worth
+     *  less than {@link #MAKE_FLOOR_USD} is neither published by a maker nor shown to / routed to by a taker; a swap
+     *  worth less than {@link #TAKE_MIN_USD} is neither started by a taker nor answered by a maker. "Worth" is the
+     *  USDT side: Minima-side amount × price (USDT per coin), truncated to the 6-decimal USDT grain. */
+    public static final java.math.BigDecimal MAKE_FLOOR_USD = new java.math.BigDecimal("5");
+    public static final java.math.BigDecimal TAKE_MIN_USD = new java.math.BigDecimal("1");
+
+    /** USDT worth of {@code amount} coins at {@code price} USDT per coin, truncated to 6 decimals (never rounded up).
+     *  Anything non-finite or non-positive is worth 0. */
+    public static java.math.BigDecimal usdWorth(double amount, double price) {
+        if (!validPos(amount) || !validPos(price)) return java.math.BigDecimal.ZERO.setScale(6);
+        return java.math.BigDecimal.valueOf(amount).multiply(java.math.BigDecimal.valueOf(price)).setScale(6, java.math.RoundingMode.DOWN);
+    }
+    /** A USDT amount string (the USDT leg of a swap) truncated to 6 decimals; unparseable or negative is 0. */
+    public static java.math.BigDecimal usdWorth(String usdt) {
+        try {
+            java.math.BigDecimal v = new java.math.BigDecimal(usdt.trim());
+            return v.signum() > 0 ? v.setScale(6, java.math.RoundingMode.DOWN) : java.math.BigDecimal.ZERO.setScale(6);
+        } catch (RuntimeException invalid) { return java.math.BigDecimal.ZERO.setScale(6); }
+    }
+    /** "$" text for a worth: exact to 6 decimals, trailing zeros stripped ("0.7", "4.999999", "0"). */
+    public static String usdText(java.math.BigDecimal worth) {
+        java.math.BigDecimal w = worth == null ? java.math.BigDecimal.ZERO : worth.setScale(6, java.math.RoundingMode.DOWN);
+        return w.signum() == 0 ? "0" : w.stripTrailingZeros().toPlainString();
+    }
+    public static boolean underMakeFloor(double amount, double price) { return usdWorth(amount, price).compareTo(MAKE_FLOOR_USD) < 0; }
+    /** Null when a swap whose USDT leg is {@code usdt} meets the take minimum; otherwise the reason, as both the taker
+     *  start gate and the maker's decline state it: "the smallest swap is $1; this one is worth $X." */
+    public static String takeTooSmall(java.math.BigDecimal usdt) {
+        java.math.BigDecimal w = usdt == null ? java.math.BigDecimal.ZERO : usdt.setScale(6, java.math.RoundingMode.DOWN);
+        if (w.compareTo(TAKE_MIN_USD) >= 0) return null;
+        return "the smallest swap is $" + usdText(TAKE_MIN_USD) + "; this one is worth $" + usdText(w) + ".";
+    }
+    /** The taker's start refusal (before anything is reserved, recorded or locked), or null when the swap is big enough. */
+    public static String takeStartError(String usdt) {
+        String why = takeTooSmall(usdWorth(usdt));
+        return why == null ? null : "Not started, nothing was locked. T" + why.substring(1);
+    }
+    /** The maker screen's plain statement of what the floor left out; null when nothing was. */
+    public static String floorNote(int dropped, boolean nothingLeft) {
+        if (nothingLeft) return "Nothing is published: every level is under $" + usdText(MAKE_FLOOR_USD) + ", the smallest a market may show.";
+        if (dropped <= 0) return null;
+        return dropped + (dropped == 1 ? " level" : " levels") + " under $" + usdText(MAKE_FLOOR_USD) + (dropped == 1 ? " is" : " are") + " not published.";
+    }
+
+    /** The stale-maker rule (owner, 30 Nov 2026: "fix the stale maker problem" — a maker gone at block 2447118 was taken at
+     *  2447190, 72 blocks later, and the taker's lock sat until its refund). A maker promises in its signed order how often
+     *  it re-publishes: {@code ka}, in seconds. This app promises, and keeps, {@link #KEEPALIVE_SECS}. A taker counts an
+     *  order live only while the coin carrying it is at most {@link #liveWindowBlocks} blocks old at the scan's chain tip:
+     *  ceil(ka / block time) + {@link #FRESH_GRACE_BLOCKS}. No {@code ka}, or one outside {@link #KEEPALIVE_MIN_SECS}..
+     *  {@link #KEEPALIVE_MAX_SECS}, is the legacy 30-min cadence with its own grace, {@link #LEGACY_FRESH_GRACE_BLOCKS}:
+     *  900 s → 24 blocks, a valid ka of 1800 s → 42 blocks, legacy → 60 blocks.
+     *  Freshness is judged in blocks, never by the maker's {@code ts} (device clocks drift; blocks do not). */
+    public static final int KEEPALIVE_SECS = 900;
+    public static final int LEGACY_KEEPALIVE_SECS = 1800;
+    public static final int KEEPALIVE_MIN_SECS = 300, KEEPALIVE_MAX_SECS = 1800;
+    public static final int FRESH_GRACE_BLOCKS = 6;
+    /** 0.2.54 (review of 0.2.53): a maker with no {@code ka} promised nothing exact — a dozing legacy Android maker was
+     *  measured re-publishing about every 45 min (~54 blocks), past the 42 blocks one shared grace of 6 gave it, so it
+     *  blinked out of every book between publishes. 24 blocks of grace make its window 60 blocks (50 min), still inside
+     *  {@link SwapOrderBook#SCAN_DEPTH} (72). The MDS twin carries the same number (lib/order.js LEGACY_FRESH_GRACE_BLOCKS). */
+    public static final int LEGACY_FRESH_GRACE_BLOCKS = 24;
+    /** A maker re-publishes this much BEFORE its promise runs out (every 600 s against ka 900), so a healthy maker's
+     *  newest coin is normally ~12 blocks old against its 24-block window and never blinks out between publishes. */
+    public static final int REPUBLISH_EARLY_SECS = 300;
+
+    /** The window, in blocks, in which an order promising {@code ka} seconds is live. */
+    public static int liveWindowBlocks(int ka) {
+        boolean promised = ka >= KEEPALIVE_MIN_SECS && ka <= KEEPALIVE_MAX_SECS;
+        int secs = promised ? ka : LEGACY_KEEPALIVE_SECS;
+        int block = MinimaHtlc.MINIMA_BLOCK_TIME;
+        return (secs + block - 1) / block + (promised ? FRESH_GRACE_BLOCKS : LEGACY_FRESH_GRACE_BLOCKS);
+    }
+
+    /** {@code ka} on the wire: the maker's re-publish promise in seconds; 0 = absent (every maker before 0.2.51). */
+    public int keepAliveSecs;
+    /** Receive side, not signed: the block of the coin that carried this order (-1 = undated, never live) and the chain
+     *  tip the book scan read it at (-1 = not from a scan). Set by {@code SwapOrderBook} only. */
+    public long createdBlock = -1, scanTip = -1;
+    /** Whole minutes between the order's coin and the scan's tip (blocks × block time, truncated); -1 if undated. */
+    public long seenMinutesAgo() {
+        if (createdBlock < 0 || scanTip < 0) return -1;
+        return Math.max(0, scanTip - createdBlock) * MinimaHtlc.MINIMA_BLOCK_TIME / 60;
+    }
+
+    /** Levels {@link #dropUnderFloor()} has removed from THIS order object (not serialized; the maker screen reads it). */
+    public int floorDropped;
 
     public String minimaPublicKey;   // maker's Minima public key (the HTLC counterparty field)
     public String ethAddress;        // maker's ETH receiving address
@@ -213,7 +301,7 @@ public final class Order {
                     java.math.BigDecimal cost=java.math.BigDecimal.valueOf(level.amount).multiply(java.math.BigDecimal.valueOf(level.price));
                     if(level.amount<pair.min)break;
                     if(cost.compareTo(remaining)>0) {
-                        double affordable=level.price>0?remaining.doubleValue()/level.price:0;
+                        double affordable=affordableBid(remaining,level.price);
                         if(partial&&affordable>0&&affordable>=pair.min){level.amount=affordable;remaining=java.math.BigDecimal.ZERO;keep++;}
                         break;
                     }
@@ -227,6 +315,53 @@ public final class Order {
                 else remaining=java.math.BigDecimal.ZERO;
             }
         }
+    }
+
+    /** 0.2.54 (review of 0.2.53): the coins a bid backed by {@code usdt} can buy at {@code price}, as the double whose
+     *  {@link #usdWorth(double, double)} is EXACTLY {@code usdt} truncated to 6 decimals — never a grain more (it would
+     *  advertise USDT the maker does not have), never a grain less. Dividing in double landed one ulp under usdt/price
+     *  about half the time, so a bid backed by exactly $5 read $4.999999 and the make floor hid it. 0 when unaffordable. */
+    static double affordableBid(java.math.BigDecimal usdt, double price) {
+        if (usdt == null || usdt.signum() <= 0 || !validPos(price)) return 0;
+        java.math.BigDecimal cap = usdt.setScale(6, java.math.RoundingMode.DOWN);
+        double d = usdt.divide(java.math.BigDecimal.valueOf(price), java.math.MathContext.DECIMAL128).doubleValue();
+        for (int k = 0; k < 4 && usdWorth(d, price).compareTo(cap) < 0; k++) d = Math.nextUp(d);   // within an ulp or two of usdt/price
+        for (int k = 0; k < 4 && usdWorth(d, price).compareTo(cap) > 0; k++) d = Math.nextDown(d);
+        return usdWorth(d, price).compareTo(cap) > 0 ? 0 : d;   // never worth more than backs it
+    }
+
+    /** THE make floor, in one place for both sides of the book: drop every enabled level worth less than
+     *  {@link #MAKE_FLOOR_USD} at its CURRENT size. Run after the balance clamps, so a size is what the maker's
+     *  balance actually backs — called at the end of {@link #fromJson} (every order a taker displays, routes to or
+     *  sweeps) and by {@code SwapOrderBook.publish} (every order a maker signs). A legacy single-price side is judged
+     *  by its synthetic size (ask: minimaAvail; bid: usdtAvail / price, i.e. worth usdtAvail). A side emptied here gets
+     *  its legacy scalar zeroed so {@link #effectiveBids}/{@link #effectiveAsks} cannot resurrect a synthetic level;
+     *  an order left with no level is the existing no-liquidity tombstone. Returns how many levels it dropped. */
+    public int dropUnderFloor() {
+        int dropped = 0;
+        for (Pair p : pairs.values()) {
+            if (p == null || !p.enable) continue;
+            sanitize(p);
+            if (!p.bids.isEmpty()) {
+                dropped += dropDust(p.bids);
+                p.sell = p.bids.isEmpty() ? 0 : p.bids.get(0).price;
+            } else if (validPos(p.sell) && usdWorth(usdtAvail, 1).compareTo(MAKE_FLOOR_USD) < 0) { p.sell = 0; dropped++; }
+            if (!p.asks.isEmpty()) {
+                dropped += dropDust(p.asks);
+                p.buy = p.asks.isEmpty() ? 0 : p.asks.get(0).price;
+            } else if (validPos(p.buy) && underMakeFloor(minimaAvail, p.buy)) { p.buy = 0; dropped++; }
+        }
+        floorDropped += dropped;
+        return dropped;
+    }
+
+    private static int dropDust(List<Level> levels) {
+        int n = 0;
+        for (Iterator<Level> it = levels.iterator(); it.hasNext(); ) {
+            Level l = it.next();
+            if (underMakeFloor(l.amount, l.price)) { it.remove(); n++; }
+        }
+        return n;
     }
 
     // ---- (de)serialization — ONE pair codec shared by the signed wire format AND the local config ----
@@ -272,6 +407,7 @@ public final class Order {
         o.put("eth", ethAddress);
         o.put("cid", commsPublicId);
         o.put("ts", ts);
+        if (keepAliveSecs > 0) o.put("ka", keepAliveSecs);   // after ts — the MDS engine writes it in the same place
         JSONObject bal = new JSONObject().put("u", usdtAvail);
         if (asksNeedHtlc13) bal.put("m", 0).put("m13", minimaAvail); else bal.put("m", minimaAvail);
         o.put("bal", bal);
@@ -299,6 +435,7 @@ public final class Order {
         if (!r.ethAddress.isEmpty() && !MinimaHtlc.isHex(r.ethAddress)) r.ethAddress = "";
         r.commsPublicId = o.optString("cid", "");
         r.ts = o.optLong("ts", 0);
+        r.keepAliveSecs = o.optInt("ka", 0);   // anything absent, non-numeric or out of range is judged as legacy
         JSONObject bal = o.optJSONObject("bal");
         if (bal != null) {
             r.asksNeedHtlc13 = bal.has("m13");
@@ -316,6 +453,9 @@ public final class Order {
         // trimmed to the balance, not hidden — the regression that emptied the MxUSD bid side (owner, 2026-10-22).
         r.clampAsksToBalance(java.math.BigDecimal.valueOf(r.minimaAvail), true);
         r.clampBidsToBalance(java.math.BigDecimal.valueOf(r.usdtAvail), true);
+        // …and a level worth under the make floor at that backed size is not in the book at all (owner, 30 Nov 2026):
+        // an older maker still publishes dust; a level taken down below the floor by fills disappears.
+        r.dropUnderFloor();
         return r;
     }
 

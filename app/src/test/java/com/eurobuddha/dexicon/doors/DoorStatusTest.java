@@ -112,4 +112,18 @@ public class DoorStatusTest {
         SwapDb.Swap s = usdtIn(SwapDb.ST_STARTED); s.role = "RESPONDER";
         assertTrue(DoorStatus.build(s, evs(), T, 0, null, UTC).lines.isEmpty());
     }
+
+    /** AtomiX 0.2.52: a sell the node refused is closed as never locked — no "is locked" step, no deadline, no refund
+     *  button, the node's own words. */
+    @Test public void aRefusedLockSaysNothingWasLocked() {
+        SwapDb.Swap s = usdtIn(SwapDb.ST_ERROR);
+        s.direction = "MINIMA_TO_ERC20"; s.myLegIsMinima = true; s.sellToken = "mxUSDT"; s.sellAmount = "110.092292";
+        List<SwapDb.Event> e = evs(SwapDb.EV_NEVER_LOCKED, "the node refused the lock, nothing was posted: send: Insufficient funds.. you only have 95.68826522 require:110.092292");
+        DoorStatus.Card c = DoorStatus.build(s, e, T, 2447300, null, UTC);
+        assertEquals("WARN Nothing was ever locked. The node refused the lock: send: Insufficient funds.. you only have 95.68826522 require:110.092292\n", all(c));
+        assertNull(c.refundLabel);
+        assertNotNull(DoorStatus.neverLocked(s, e));
+        assertNull("only a closed row", DoorStatus.neverLocked(usdtIn(SwapDb.ST_STARTED), e));
+        assertNull("an ordinary failure is not 'never locked'", DoorStatus.neverLocked(s, evs(SwapDb.EV_STARTED, LOCK_TX)));
+    }
 }

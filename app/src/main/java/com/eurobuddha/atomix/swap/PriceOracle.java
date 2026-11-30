@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/main/java/com/eurobuddha/atomix/swap/PriceOracle.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/PriceOracle.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.SharedPreferences;
@@ -329,7 +329,7 @@ public final class PriceOracle {
         } catch (Exception e) { return 0; }
     }
 
-    private static JSONObject httpGet(String u) throws IOException {
+    static JSONObject httpGet(String u) throws IOException {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(u).openConnection();
@@ -423,7 +423,7 @@ public final class PriceOracle {
     }
 
     /**
-     * Should the maker republish NOW instead of waiting out the 30-min freshness interval? True when the
+     * Should the maker republish NOW instead of waiting out the keep-alive interval? True when the
      * fresh oracle mid has moved ≥ the reprice threshold from the last pegged publish (with a spam floor),
      * or when a withdrawn order can be restored because the feed recovered.
      */
@@ -435,7 +435,7 @@ public final class PriceOracle {
         boolean fresh = age <= FRESH_MS;
         if (prefs.getBoolean(P_WITHDRAWN, false)) return fresh;  // a no-price withdrawal restores once fresh
         if (fresh && prefs.getBoolean(P_WIDE, false)) return true;  // was WIDE, now fresh → tighten NOW
-        if (!fresh) return false;                               // stale: stay-live via the 30-min keep-alive, no urgent reprice
+        if (!fresh) return false;                               // stale: stay-live via the keep-alive interval, no urgent reprice
         if (System.currentTimeMillis() - lastPublishMs < MIN_REPRICE_GAP_MS) return false;
         double last = prefD(prefs, P_LAST_MID, 0);
         if (!(last > 0)) return true;                            // pegged but never stamped → publish

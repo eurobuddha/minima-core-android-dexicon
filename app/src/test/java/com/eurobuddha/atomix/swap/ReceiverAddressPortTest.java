@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/test/java/com/eurobuddha/atomix/swap/ReceiverAddressPortTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/test/java/com/eurobuddha/atomix/swap/ReceiverAddressPortTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -36,7 +36,7 @@ public class ReceiverAddressPortTest {
         doAnswer(inv -> {
             String c = inv.getArgument(0); NodeApi.Cb cb = inv.getArgument(1);
             commands.add(c);
-            JSONObject resp = new JSONObject().put("txpowid", "0xTXPOW").put("miniaddress", "MxMYADDR").put("publickey", "0x0BC0FFEE");
+            JSONObject resp = new JSONObject().put("txpowid", "0xTXPOW").put("miniaddress", c.equals("getaddress") ? "MxG0FRESHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" : "MxMYADDR").put("publickey", "0x0BC0FFEE");
             if (c.startsWith("runscript ") && runscriptAddress != null) {
                 // like the node: "clean" is the cleaned (hex uppercased) script's address; "script" the raw text's
                 boolean lower = c.contains(RECEIVER_PK.toLowerCase().substring(2));

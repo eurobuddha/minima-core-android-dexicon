@@ -472,13 +472,14 @@ public final class DoorsTab extends LinearLayout {
         if (amt.isEmpty()) { planLine.setText(""); review.setAlpha(0.5f); return; }
         DoorPlan.Plan p = plan();
         if (p == null) { say("Enter a valid " + c + " amount.", true); return; }
-        if (p.legs.isEmpty()) { say("below-min".equals(p.stopReason) ? "That's below the makers' minimum trade size." : "No liquidity available to fill that right now.", true); return; }
+        if (p.legs.isEmpty()) { say(DoorPlan.emptyMsg(p), true); return; }
         String v = validate(p);
         StringBuilder b = new StringBuilder();
         b.append(p.legs.size()).append(p.legs.size() == 1 ? " part" : " parts").append(" · avg ").append(px(p.avgPrice)).append(" · worst ").append(px(p.worstPrice)).append(" USDT/").append(c);
         b.append(sell ? "\nYou receive ≈ " + trim6(p.totalUsdt) + " USDT" : "\nYou pay ≈ " + trim6(p.totalUsdt) + " USDT for " + trim6(p.filledMinima) + " " + c);
         if (p.partial) b.append("\nPARTIAL: fills ").append(trim6(p.filledMinima)).append(" of ").append(trim6(p.target)).append(' ').append(c)
-                .append(!sell && "slippage".equals(p.stopReason) ? " — the rest is priced beyond your " + pct(slippage() * 100) + "% slippage." : " — the rest isn't in the book right now.");
+                .append(!sell && "slippage".equals(p.stopReason) ? " — the rest is priced beyond your " + pct(slippage() * 100) + "% slippage."
+                        : p.smallTake != null ? " — " + DoorPlan.partialWhy(p) : " — the rest isn't in the book right now.");
         if (!v.isEmpty()) b.append("\n\n").append(v);
         planLine.setTextColor(v.isEmpty() ? (p.partial ? WARN : Design.DIM()) : Design.RED());
         planLine.setText(b.toString());
@@ -526,7 +527,7 @@ public final class DoorsTab extends LinearLayout {
         if (coinAmount().isEmpty()) { act.toast("Enter how much " + c + " to " + (sell ? "sell" : "buy")); return; }
         DoorPlan.Plan plan = plan();
         if (plan == null) { act.toast("Enter a valid " + c + " amount."); return; }
-        if (plan.legs.isEmpty()) { act.toast("below-min".equals(plan.stopReason) ? "That's below the makers' minimum trade size." : "No liquidity available to fill that right now."); return; }
+        if (plan.legs.isEmpty()) { act.toast(DoorPlan.emptyMsg(plan)); return; }
         String v = validate(plan);
         if (!v.isEmpty()) { act.toast(v); return; }
         host.scanBooks(null);   // AtomiX: a fresh book by the time you confirm; each part re-checks its maker before locking
@@ -557,7 +558,7 @@ public final class DoorsTab extends LinearLayout {
         totals.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); box.addView(totals);
         if (plan.partial) {
             TextView pw = t("Fills " + trim6(plan.filledMinima) + " of " + trim6(plan.target) + " " + c + " — "
-                    + (!s && "slippage".equals(plan.stopReason) ? "the rest is priced beyond your " + pct(plan.slippagePct) + "% slippage." : "the rest isn't available in the book right now."),
+                    + (!s && "slippage".equals(plan.stopReason) ? "the rest is priced beyond your " + pct(plan.slippagePct) + "% slippage." : DoorPlan.partialWhy(plan)),
                     Design.RED(), 12f, Design.sans());
             pw.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); box.addView(pw);
         }
@@ -712,6 +713,8 @@ public final class DoorsTab extends LinearLayout {
                     Design.TEXT(), 13f, Design.mono());
             which.setPadding(Design.dp(act, 2), Design.dp(act, 8), 0, Design.dp(act, 6)); stages.addView(which);
             if (SwapDb.ST_REFUNDED.equals(sw.status)) stages.addView(stage("Timed out — " + sw.sellAmount + " " + st + " refunded", STG_WARN));
+            else if (DoorStatus.neverLocked(sw, host.events(sw.hash)) != null)   // AtomiX 0.2.52
+                stages.addView(stage("Not locked — nothing of your " + sw.sellAmount + " " + st + " was sent", STG_WARN));
             else if (SwapDb.ST_ERROR.equals(sw.status)) stages.addView(stage("Stopped — see the swap below for what happened", STG_WARN));
             else {
                 int a = stageIndex(sw.status);

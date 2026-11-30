@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -402,7 +402,7 @@ public final class SwapEngine {
     public static boolean isConsolidating() { return inflight.contains("consolidate"); }
     public static boolean beginConsolidate() {
         synchronized (CP_LOCKING) {
-            if (!CP_LOCKING.isEmpty() || !cpInFlight.isEmpty() || inflight.contains("sell")
+            if (!CP_LOCKING.isEmpty() || !cpInFlight.isEmpty() || inflight.contains("sell") || sellPinnedHeld()
                     || inflight.contains("split") || com.eurobuddha.atomix.MainActivity.SWEEP_ACTIVE) return false;
             return inflight.add("consolidate");
         }
@@ -415,7 +415,7 @@ public final class SwapEngine {
         synchronized (inflight) {
             for (java.util.Iterator<String> it = inflight.iterator(); it.hasNext(); ) {
                 String k = it.next();
-                if (!"sell".equals(k) && !k.startsWith("buy:")) continue;
+                if (!"sell".equals(k) && !k.startsWith("sell:") && !k.startsWith("buy:")) continue;
                 Long since = startMarkedAt.get(k);
                 if (since != null && System.currentTimeMillis() - since < START_MARKER_TTL_MS) return true;
                 // A lost NodeApi callback never clears its marker: age it out, as tryEthAttempt does. Safe — a start
@@ -428,6 +428,37 @@ public final class SwapEngine {
     }
 
     static final long START_MARKER_TTL_MS = 10 * 60 * 1000;
+
+    // ---- 0.2.53: per-coin reservation for sell-sweep parts (beside the single sell's "sell" marker) ----
+    /** coinid → held until (unix ms). Guarded by CP_LOCKING, shared by both engines. */
+    private static final Map<String, Long> SELL_PINNED = new HashMap<>();
+
+    /** Coins a sell-sweep part holds now (expired holds dropped). Caller holds CP_LOCKING. */
+    private static java.util.Set<String> pinnedCoins() {
+        long now = System.currentTimeMillis();
+        SELL_PINNED.values().removeIf(until -> until <= now);
+        return new java.util.HashSet<>(SELL_PINNED.keySet());
+    }
+    private static boolean sellPinnedHeld() { synchronized (CP_LOCKING) { return !pinnedCoins().isEmpty(); } }
+
+    /** None of {@code coins} is held by another part or by a responder lock. Caller holds CP_LOCKING. */
+    private static boolean pinnable(java.util.List<String> coins) {
+        java.util.Set<String> taken = pinnedCoins();
+        for (String v : cpInFlight.values()) if (v != null) for (String u : v.split(",")) if (!u.isEmpty()) taken.add(u);
+        for (String c : coins) if (c == null || c.isEmpty() || taken.contains(c)) return false;
+        return new java.util.HashSet<>(coins).size() == coins.size();
+    }
+
+    /** Release a part's coins: now, or — after an outcome that may have posted — once CP_LOCK_TIMEOUT_SECS pass. */
+    private static void unpin(java.util.List<String> coins, boolean mayHavePosted) {
+        if (coins == null) return;
+        synchronized (CP_LOCKING) {
+            long until = System.currentTimeMillis() + CP_LOCK_TIMEOUT_SECS * 1000;
+            for (String c : coins) { if (mayHavePosted) SELL_PINNED.put(c, until); else SELL_PINNED.remove(c); }
+        }
+    }
+    static void clearPinnedForTest() { synchronized (CP_LOCKING) { SELL_PINNED.clear(); } }
+    static java.util.Set<String> pinnedForTest() { synchronized (CP_LOCKING) { return pinnedCoins(); } }
     private static final Map<String, Long> startMarkedAt = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Set an initiator busy marker with its start time; returns that time, or 0 if the marker is already held. */
@@ -483,6 +514,9 @@ public final class SwapEngine {
 
     /** Maker only (a published order). At most one merge/split in flight; never waits for it. */
     void keepWallet() {
+        // 0.2.55 (review of 0.2.54): never while HALTED. A merge/split moves the whole sendable balance, and a wallet
+        // mismatch means the keys this app holds may not be the wallet's.
+        if (com.eurobuddha.atomix.IdentityWatch.halted()) return;
         if (myOrder == null || System.currentTimeMillis() - keepLastMs < KEEP_GAP_MS) return;
         final com.eurobuddha.atomix.TradingContext market = com.eurobuddha.atomix.TradingContext.active();
         minima.tokenBalance(b -> {
@@ -626,6 +660,7 @@ public final class SwapEngine {
         }
         Deadlines d = deadlines(s);
         if (d == null || s.status == null || SwapDb.ST_COMPLETE.equals(s.status) || SwapDb.ST_REFUNDED.equals(s.status)) return v;
+        if (neverLockedReason(events) != null) return v;   // 0.2.52: nothing was locked — no deadline, no refund to offer
         long now = d.blocks ? block : nowUnix;
         if (now <= 0) return v;
         v.refundOpen = now >= d.refundAt;
@@ -653,7 +688,7 @@ public final class SwapEngine {
             final String when = d.blocks ? "block " + d.refundAt : clock(d.refundAt);
             SwapLog.w("maker timeout " + s.hash + " — refund opens " + when);
             ui.post(() -> { notifier.notify("Maker did not respond in time",
-                    "Your " + s.sellAmount + " " + s.sellToken + " refunds automatically after " + when + ", app open or not. Swap " + s.hash);
+                    "Your " + s.sellAmount + " " + com.eurobuddha.atomix.TradingContext.shown(s.sellToken) + " refunds automatically after " + when + ", app open or not. Swap " + s.hash);
                     notifier.onSwapsChanged(); });
         }
     }
@@ -725,27 +760,68 @@ public final class SwapEngine {
     }
 
     void startMinimaToErc20(Order maker, String sellMinima, String tokenSymbol, String buyTokenAmount, boolean otc, com.eurobuddha.atomix.TradingContext market, StartCb result) {
+        startMinimaToErc20(maker, sellMinima, tokenSymbol, buyTokenAmount, otc, market, null, null, result);
+    }
+
+    /** 0.2.53: one part of a SELL SWEEP, locked from exactly {@code coinIds} (whole coins worth {@code coinsTotal}, change
+     *  back to me) instead of the node's own coin choice, so parts can lock in parallel without ever sharing a coin.
+     *  Every check of the single sell applies unchanged ($1 minimum, gas, market, halt, the refused-lock rule). The
+     *  reservation is per coin ({@link #SELL_PINNED}), beside the single sell's "sell" marker: refused while any of these
+     *  coins is reserved by another part or a responder lock, or while a single sell, a consolidation or a split runs.
+     *  The coins come from {@link #sellSweep}'s plan (or a host's, via {@link #planSellFunding}). */
+    public void startMinimaToErc20(Order maker, String sellMinima, String tokenSymbol, String buyTokenAmount,
+                                   java.util.List<String> coinIds, String coinsTotal, StartCb result) {
+        if (coinIds == null || coinIds.isEmpty() || coinsTotal == null) { result.err("No coins chosen for this part"); return; }
+        startMinimaToErc20(maker, sellMinima, tokenSymbol, buyTokenAmount, false, com.eurobuddha.atomix.TradingContext.active(),
+                new java.util.ArrayList<>(coinIds), coinsTotal, result);
+    }
+
+    private void startMinimaToErc20(Order maker, String sellMinima, String tokenSymbol, String buyTokenAmount, boolean otc,
+                                    com.eurobuddha.atomix.TradingContext market, java.util.List<String> pinned, String pinnedTotal, StartCb result) {
         if (halted()) { result.err(haltError()); return; }
         if (!ready()) { result.err("Not ready"); return; }
         if (market == null || market != com.eurobuddha.atomix.TradingContext.active() || !market.tokenId.equalsIgnoreCase(minima.activeToken())) { result.err(OtcController.MARKET_ERROR); return; }
         if (!otc && (maker == null || maker.market != market)) { result.err(SwapOrderBook.MARKET_ERROR); return; }
+        // Take minimum ($1 of USDT, owner 30 Nov 2026): a pure calculation, synchronous, before the gas check and before
+        // the "sell" reservation — nothing is reserved, recorded or locked for a swap this small.
+        final String tooSmall = Order.takeStartError(buyTokenAmount);
+        if (tooSmall != null) { result.err(tooSmall); return; }
         // M3: a responder burst-lock (or a coin-split) draws mxUSDT from the SAME coin pool that this
         // user-initiated node-auto-select lock does; both could pick the same coin → one tx is rejected as a
         // double-spend (fund-safe) but can leave a phantom LOCKED row. Decline briefly while a responder lock or
         // split is in flight so the user just retries a moment later instead of racing it.
         final EthNet.Token token = net.token(tokenSymbol);
         if (token == null) { result.err("Unknown token " + tokenSymbol); return; }
+        // The seller locks on Minima first and needs Ethereum gas only later, to withdraw the USDT: checked NOW, before
+        // the lock, so a wallet with no ETH is told at once and no coin waits two hours for its refund. From the reading
+        // every poll refreshes (this path must stay synchronous: its reservations are taken on the caller's thread).
+        final String noGas = startGasShortfallSeen(false);
+        if (noGas != null) { submitIo(this::readStartGas); result.err(noGas); return; }   // re-read now: a retry after funding passes
+        final String markKey = pinned == null ? "sell" : "sell:" + java.util.UUID.randomUUID();
         final long sellMark;
         synchronized (CP_LOCKING) {
             initiatorStarting();   // ages out a "sell" marker whose callback was lost, so it cannot wedge selling
-            if (!cpInFlight.isEmpty() || isSplitting() || isConsolidating() || (sellMark = markStart("sell")) == 0) {
-                result.err("Wallet busy — wait for the current lock or consolidation"); return;
+            long mark = 0;
+            if (pinned == null) {
+                if (cpInFlight.isEmpty() && !isSplitting() && !isConsolidating() && !sellPinnedHeld()) mark = markStart("sell");
+            } else if (!isSplitting() && !isConsolidating() && !inflight.contains("sell") && pinnable(pinned)) {
+                mark = markStart(markKey);
+                if (mark != 0) for (String c : pinned) SELL_PINNED.put(c, mark + START_MARKER_TTL_MS);   // held while this start runs; a lost callback ages out with its marker
             }
+            if (mark == 0) { result.err("Wallet busy — wait for the current lock or consolidation"); return; }
+            sellMark = mark;
         }
+        // pinned: on any outcome the lock provably did not post, the coins are free at once; after an unknown outcome
+        // they stay reserved for CP_LOCK_TIMEOUT_SECS; after a posted lock they are spent in the mempool, which every coin
+        // read excludes (checkmempool:true), so they are freed too.
+        final boolean[] lockSent = {false};
         final StartCb cb = new StartCb() {
             public boolean onPrepared(String hash) { return result.onPrepared(hash); }
-            public void ok(String hash) { synchronized (CP_LOCKING) { clearStart("sell", sellMark); } result.ok(hash); }
-            public void err(String error) { synchronized (CP_LOCKING) { clearStart("sell", sellMark); } result.err(error); }
+            public void ok(String hash) { synchronized (CP_LOCKING) { clearStart(markKey, sellMark); unpin(pinned, false); } result.ok(hash); }
+            public void err(String error) {
+                synchronized (CP_LOCKING) { clearStart(markKey, sellMark); unpin(pinned, lockSent[0]); }
+                result.err(error);
+            }
         };
         final String reqToken = "ETH:" + token.address;
         minima.generateSecret(new MinimaHtlc.SecretCb() {
@@ -773,20 +849,62 @@ public final class SwapEngine {
                             cb.err("The swap lock was not submitted because recovery data could not be saved."); return;
                         }
                         notifier.onSwapsChanged();
-                        minima.lock(sellMinima, buyTokenAmount, token.address, maker.minimaPublicKey,
-                                myEth(), hash, timelock, otc ? "TRUE" : "FALSE", new MinimaHtlc.PostCb() {
+                        MinimaHtlc.PostCb posted = new MinimaHtlc.PostCb() {
                             @Override public void ok(String txpowid) {
                                 db.logEvent(hash, SwapDb.EV_STARTED, "minima", sellMinima, txpowid);
                                 cb.ok(hash);
                             }
-                            @Override public void err(String m) { cb.err(m); }
-                        });
+                            // Any outcome that may have posted (timeout, lost reply, uncertain): the row stays open.
+                            // lockFromCoins (pinned) tags every txnpost failure "POSTED:"; any other error of it came
+                            // before txnpost, the only command that broadcasts, so nothing was posted: a refusal.
+                            @Override public void err(String m) {
+                                if (pinned != null && m != null && !m.startsWith("POSTED:")) refused(m); else cb.err(m);
+                            }
+                            // 0.2.52: the node DEFINITELY refused (MinimaHtlc.definiteRefusal) — close the row now.
+                            @Override public void refused(String m) { lockSent[0] = false; closeRefusedLock(hash, m); cb.err(m); }
+                        };
+                        lockSent[0] = true;
+                        if (pinned == null) minima.lock(sellMinima, buyTokenAmount, token.address, maker.minimaPublicKey,
+                                myEth(), hash, timelock, otc ? "TRUE" : "FALSE", posted);
+                        else minima.lockFromCoins(pinned, pinnedTotal, sellMinima, buyTokenAmount, token.address, maker.minimaPublicKey,
+                                myEth(), hash, timelock, otc ? "TRUE" : "FALSE", () -> market == com.eurobuddha.atomix.TradingContext.active(), posted);
                     }
                     @Override public void err(String m) { cb.err(m); }
                 });
             }
             @Override public void err(String m) { cb.err(m); }
         });
+    }
+
+    /** The note of an {@link SwapDb#EV_NEVER_LOCKED} written for a Minima lock the node refused; the node's words follow. */
+    static final String REFUSED_NOTE = "the node refused the lock, nothing was posted: ";
+
+    /** 0.2.52: the node DEFINITELY refused my Minima lock ({@link MinimaHtlc.PostCb#refused}). The row and secret were
+     *  written before the send (M2), so without this it waited "for the maker" forever (live 30 Nov 2026: part 2 of a
+     *  sweep, "send: Insufficient funds.. you only have 95.68826522 require:110.092292"). Same vocabulary as the
+     *  Ethereum never-locked rule: the evidence event first, then ERROR. Only a STARTED row with no acknowledged lock. */
+    private void closeRefusedLock(String hash, String nodeWords) {
+        SwapDb.Swap cur = db.getSwap(hash);
+        if (cur == null || !SwapDb.ST_STARTED.equals(cur.status) || db.hasEvent(hash, SwapDb.EV_STARTED)
+                || db.hasEvent(hash, SwapDb.EV_NEVER_LOCKED)) return;
+        db.logEvent(hash, SwapDb.EV_NEVER_LOCKED, "minima", "", REFUSED_NOTE + nodeWords);
+        db.setSwapStatus(hash, SwapDb.ST_ERROR);
+        SwapLog.w("swap " + hash + ": " + REFUSED_NOTE + nodeWords);
+        notifier.onSwapsChanged();
+    }
+
+    /** What a swap card / report says about a row closed as never locked, or null: the node's own words when it refused
+     *  the lock, otherwise that no lock was ever found on chain (the full evidence is in the inspect report). */
+    public static String neverLockedReason(java.util.List<SwapDb.Event> events) {
+        if (events == null) return null;
+        for (SwapDb.Event e : events) {
+            if (!SwapDb.EV_NEVER_LOCKED.equals(e.event)) continue;
+            String note = e.note == null ? "" : e.note;
+            if (note.startsWith(REFUSED_NOTE))
+                return "Nothing was ever locked. The node refused the lock: " + note.substring(REFUSED_NOTE.length());
+            return "Nothing was ever locked. No lock for this swap was found on chain, well past its timelock.";
+        }
+        return null;
     }
 
     /** I give an ERC20 token, want mxUSDT. I lock the ERC20 FIRST (now+7200s) and generate the secret. */
@@ -826,6 +944,9 @@ public final class SwapEngine {
         if (!ready()) { result.err("Not ready"); return; }
         if (market == null || market != com.eurobuddha.atomix.TradingContext.active() || !market.tokenId.equalsIgnoreCase(minima.activeToken())) { result.err(OtcController.MARKET_ERROR); return; }
         if (!otc && (maker == null || maker.market != market)) { result.err(SwapOrderBook.MARKET_ERROR); return; }
+        // Take minimum ($1 of USDT): before the busy marker, the secret, the gas and MINIMA checks — nothing reserved or locked.
+        final String tooSmall = Order.takeStartError(sellTokenAmount);
+        if (tooSmall != null) { result.err(tooSmall); return; }
         final EthNet.Token token = net.token(tokenSymbol);
         if (token == null) { result.err("Unknown token " + tokenSymbol); return; }
         // Mark the start busy until its callback (initiatorStarting) — the handover must not answer OK in between.
@@ -846,6 +967,10 @@ public final class SwapEngine {
                 submitIo(() -> {
                     try {
                         if (market != com.eurobuddha.atomix.TradingContext.active()) { ui.post(() -> cb.err(OtcController.MARKET_ERROR)); return; }
+                        final String noGas = ethShortForStart(true);
+                        if (noGas != null) { ui.post(() -> cb.err(noGas)); return; }
+                        final String noMinima = noticeMinimaForStart();
+                        if (noMinima != null) { ui.post(() -> cb.err(noMinima)); return; }
                         Credentials creds = wallet.creds();
                         EthHtlc eth = new EthHtlc(rpc, creds, net);
                         BigInteger sellRaw = parseUnits(sellTokenAmount, token.decimals);
@@ -969,21 +1094,26 @@ public final class SwapEngine {
         try {
             boolean sell = s.myLegIsMinima;
             boolean secretKnown = db.getSecret(hash) != null;
-            L.add((sell ? "Sell " : "Buy ") + s.sellAmount + " " + s.sellToken + " → " + s.buyAmount + " " + s.buyToken
+            L.add((sell ? "Sell " : "Buy ") + s.sellAmount + " " + com.eurobuddha.atomix.TradingContext.shown(s.sellToken) + " → " + s.buyAmount + " " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken)
                     + "  ·  " + s.status.toLowerCase());
             L.add("Hashlock: " + hash);
             L.add("Minima lookup: " + (scanError == null ? "completed, depth " + REFUND_SCAN_DEPTH + ", minimum coin age 2"
                     : "FAILED — " + scanError + ". Leg presence is unknown; this is not evidence of a missing or spent coin."));
             if (block > 0) L.add("Node block: " + block + " · recorded refund block: " + (s.myLegIsMinima ? s.myTimelock : "not your Minima leg"));
             EthHtlc eth = new EthHtlc(rpc, wallet.creds(), net);
+            final java.util.List<SwapDb.Event> events = db.getEvents(hash);
+            final String neverLocked = neverLockedReason(events);
 
             // ---- my leg ----
             if (s.myLegIsMinima) {
-                String myLeg = "• Your " + s.sellAmount + " " + s.sellToken + ": ";
+                String myLeg = "• Your " + s.sellAmount + " " + com.eurobuddha.atomix.TradingContext.shown(s.sellToken) + ": ";
                 if (myMin != null) {
                     int tl = parseInt(MinimaHtlc.stateAt(myMin, 3));
                     L.add(myLeg + "LOCKED — refundable at block " + tl
                             + (block > 0 ? " (~" + Math.max(0, (tl - block)) * 50 / 60 + " min)" : ""));
+                } else if (neverLocked != null) {
+                    L.add(myLeg + "NOT LOCKED. " + neverLocked);
+                    for (SwapDb.Event e : events) if (SwapDb.EV_NEVER_LOCKED.equals(e.event)) L.add("Evidence: " + e.note);
                 } else if (scanError != null) {
                     L.add(myLeg + "UNKNOWN — node lookup failed");
                 } else if (SwapDb.ST_REFUNDED.equals(s.status)) {
@@ -1005,7 +1135,7 @@ public final class SwapEngine {
                 }
             } else {
                 boolean stillLocked = eth.canCollect(s.contractId);
-                L.add("• Your " + s.sellAmount + " " + s.sellToken + ": " + (stillLocked ? "LOCKED on Ethereum" : "claimed or refunded"));
+                L.add("• Your " + s.sellAmount + " " + com.eurobuddha.atomix.TradingContext.shown(s.sellToken) + ": " + (stillLocked ? "LOCKED on Ethereum" : "claimed or refunded"));
             }
 
             // ---- counterparty leg ----
@@ -1017,12 +1147,12 @@ public final class SwapEngine {
                 // counter = ERC20 to me — read by deterministic contractId (no eth_getLogs)
                 EthHtlc.Contract gc = eth.getContract(EthHtlc.contractId(hash));
                 if (gc == null) {
-                    L.add("• Counterparty " + s.buyToken + " leg: NOT FOUND yet — the maker hasn't locked it.");
+                    L.add("• Counterparty " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " leg: NOT FOUND yet — the maker hasn't locked it.");
                 } else {
                     boolean open = !gc.withdrawn && !gc.refunded;
                     boolean claimable = open && secretKnown;
-                    L.add("• Counterparty " + s.buyToken + " leg: FOUND " + EthWallet.format(gc.amount, decimalsOf(gc.tokenContract), 6)
-                            + " " + s.buyToken + " — " + ethClaimStatus(gc, secretKnown));
+                    L.add("• Counterparty " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " leg: FOUND " + EthWallet.format(gc.amount, decimalsOf(gc.tokenContract), 6)
+                            + " " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " — " + ethClaimStatus(gc, secretKnown));
                     if (claimable) L.add("The settlement poll can attempt collection, subject to amount/token validation and gas.");
                     else if (open) L.add("Waiting for the counterparty to claim the Minima leg and reveal the secret. Ethereum funds cannot be collected without it.");
                     else if (gc.refunded) L.add(myMin != null
@@ -1032,25 +1162,25 @@ public final class SwapEngine {
             } else {
                 // counter = a Minima-chain coin to me — real on-chain check of the counterparty's lock
                 if (cpMin != null) {
-                    L.add("• Counterparty " + s.buyToken + " leg: FOUND " + MinimaHtlc.coinAmount(cpMin) + " " + s.buyToken + " — "
+                    L.add("• Counterparty " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " leg: FOUND " + MinimaHtlc.coinAmount(cpMin) + " " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " — "
                             + (secretKnown ? "secret known; settlement must validate and confirm the claim" : "waiting for the secret"));
                 } else if (scanError != null) {
-                    L.add("• Counterparty " + s.buyToken + " leg: UNKNOWN — node lookup failed");
+                    L.add("• Counterparty " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " leg: UNKNOWN — node lookup failed");
                 } else {
-                    L.add("• Counterparty " + s.buyToken + " leg: no matching unspent coin returned — may be unposted, younger than 2 confirmations, spent/refunded, or outside available history.");
+                    L.add("• Counterparty " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken) + " leg: no matching unspent coin returned — may be unposted, younger than 2 confirmations, spent/refunded, or outside available history.");
                 }
             }
 
             L.add("• Secret: " + (secretKnown ? "known locally; collection also requires a valid matching leg" : "not revealed yet"));
             int recorded = 0;
-            for (SwapDb.Event e : db.getEvents(hash)) {
+            for (SwapDb.Event e : events) {
                 if (e.note != null && MinimaHtlc.isHex(e.note)) { L.add("Recorded " + e.event + " transaction: " + e.note); recorded++; }
                 String n = e.note == null ? "" : e.note.toLowerCase();
                 if (n.contains("mismatch") || n.contains("invalid") || n.contains("incorrect")
                         || n.contains("too close") || n.contains("fail")) L.add("⚠ " + e.note);
             }
             L.add(recordedTxnSummary(recorded));
-            if (!SwapDb.ST_COMPLETE.equals(s.status) && !SwapDb.ST_REFUNDED.equals(s.status))
+            if (!SwapDb.ST_COMPLETE.equals(s.status) && !SwapDb.ST_REFUNDED.equals(s.status) && neverLocked == null)
                 L.add("(swaps take a few minutes — ~90s polls + 2 confirmations + on-phone PoW per step)");
         } catch (Exception e) {
             L.add("Check failed (RPC/node): " + e.getMessage());
@@ -1072,6 +1202,410 @@ public final class SwapEngine {
      *  2026-09-20, when a maker sat on 0 ETH through five blocked swaps and the prompt never said where to send.
      *  A null address (wallet not derived yet) falls back to pointing at the Wallet tab rather than printing
      *  "null" — the address is still exactly one tap away there, never abbreviated. */
+    /** The gas a TAKER must be able to pay before a swap is started. Buying (the taker locks USDT on Ethereum):
+     *  approve + lock; what those two really burn leaves enough of this reserve for the refund too. Selling (the
+     *  taker locks on Minima first): the later USDT withdraw. */
+    static BigInteger startGasLimit(boolean takerLocksOnEthereum) {
+        return takerLocksOnEthereum ? EthHtlc.GAS_APPROVE.add(EthHtlc.GAS_LOCK) : EthHtlc.GAS_WITHDRAW;
+    }
+
+    /** null when {@code haveWei} covers {@code needWei}; otherwise what the taker is told INSTEAD of starting. Said
+     *  before anything is locked (owner, 30 Nov 2026: new users with an empty Ethereum wallet still started swaps
+     *  that could only stall); the same full-address wording as the notification, RULE 1. */
+    static String startGasShortfall(BigInteger haveWei, BigInteger needWei, String ethAddress) {
+        if (haveWei == null || needWei == null || haveWei.compareTo(needWei) >= 0) return null;
+        String shortEth = new BigDecimal(needWei.subtract(haveWei)).movePointLeft(18).stripTrailingZeros().toPlainString();
+        return "Not started, nothing was locked. " + gasShortfallMessage(shortEth, ethAddress);
+    }
+
+    /** What the Ethereum wallet held and what one unit of gas cost when last read: {balance wei, wei per gas, read at ms}.
+     *  null until the first read. Refreshed on every poll and after a refused start. */
+    private volatile BigInteger[] startGasSeen;
+    static final long START_GAS_MAX_AGE_MS = 10 * 60_000L;
+
+    /** Blocking (io thread only): read the wallet and the gas price for the pre-start check. A failed read leaves the
+     *  last reading in place; it ages out, and an unreadable wallet never blocks a start. */
+    private void readStartGas() {
+        try {
+            BigInteger rawGp = EthRpc.hexToBig(rpc.callStr("eth_gasPrice", new JSONArray()));
+            if (rawGp.signum() <= 0) rawGp = BigInteger.valueOf(1_000_000_000L);   // mirror EthTx.FALLBACK_GAS_PRICE
+            BigInteger perGas = EthSend.gasReserveWei(rawGp, rpc.baseFeePerGasOrZero(), BigInteger.ONE);
+            startGasSeen = new BigInteger[]{ wallet.ethBalanceWei(rpc), perGas, BigInteger.valueOf(System.currentTimeMillis()) };
+        } catch (Exception e) { /* keep the last reading */ }
+    }
+
+    /** null = start. From the last reading, when there is one and it is fresh; the per-step {@link #ethGasAffordable}
+     *  still guards every broadcast. */
+    private String startGasShortfallSeen(boolean takerLocksOnEthereum) {
+        final BigInteger[] g = startGasSeen;
+        if (g == null || System.currentTimeMillis() - g[2].longValue() > START_GAS_MAX_AGE_MS) return null;
+        String m = startGasShortfall(g[0], g[1].multiply(startGasLimit(takerLocksOnEthereum)), wallet.address());
+        if (m != null) SwapLog.w("start refused: " + m);
+        return m;
+    }
+
+    /** Blocking (io thread only): a fresh read, then the check. */
+    private String ethShortForStart(boolean takerLocksOnEthereum) { readStartGas(); return startGasShortfallSeen(takerLocksOnEthereum); }
+
+    // ---- 0.2.47: a buyer needs a speck of MINIMA (owner, 30 Nov 2026) ----
+    // A buyer locks USDT on Ethereum and then TELLS the maker with a 1-nano Minima message (SwapTake). A new user who
+    // arrives with USDT and ETH holds no MINIMA: the message could not be sent, the maker never heard, and the USDT sat
+    // locked until its refund. Seen on chain 30 Nov 2026 (lock 0x035ca490439ff2da261641f11437233824f3c91c53de1b3f61b76d04fc20236f,
+    // no take coin after it). So before anything is locked the node's MINIMA is read, and an empty node is given a
+    // little from the Minima faucet, automatically.
+    static final String FAUCET_API = "https://eurobuddha.com/faucet/api/request";
+    static final long FAUCET_AGAIN_MS = 10 * 60_000L;   // the faucet's own per-address cooldown
+    private volatile long faucetAskedAt;
+    private volatile String faucetAskedFor;
+
+    /** "ok" = the notice can be paid; "wait" = MINIMA is here but not spendable yet; "none" = the node holds none. */
+    static String noticeFunds(String sendable, String confirmed, String unconfirmed) {
+        try {
+            if (new BigDecimal(sendable).compareTo(new BigDecimal(com.eurobuddha.comms.CommsTransport.MESSAGE_AMOUNT)) >= 0) return "ok";
+            return new BigDecimal(confirmed).signum() > 0 || new BigDecimal(unconfirmed).signum() > 0 ? "wait" : "none";
+        } catch (Exception e) { return "ok"; }   // an unreadable balance never blocks a start
+    }
+
+    static final String NOT_STARTED = "Not started, nothing was locked. ";
+    static String noticeWaitMessage() {
+        return NOT_STARTED + "The MINIMA in the wallet this app trades from is still confirming, and a speck of it is needed to tell the maker about your swap. Start the swap again in a few minutes.";
+    }
+    /** {@code faucetError} null = the faucet accepted the request (or was asked in the last ten minutes). RULE 1: the address in full. */
+    static String noticeFaucetMessage(String address, String faucetError) {
+        String why = "A swap needs a speck of MINIMA in the wallet this app trades from to tell the maker about it, and it has none. ";
+        return NOT_STARTED + why + (faucetError == null
+                ? "A little was requested for you from the Minima faucet, to " + address + ". It arrives in a few minutes: then start the swap again."
+                : "The Minima faucet could not help (" + faucetError + "). Send any small amount of MINIMA to " + address + " and start the swap again.");
+    }
+
+    /** The faucet's refusal as an error, or null when it only says this address was served in the last ten minutes
+     *  ("Faucet is recharging. Try again in N seconds.", controller.js): the MINIMA is already on its way. */
+    static String faucetError(String message) {
+        return message != null && message.toLowerCase(java.util.Locale.ROOT).contains("recharging") ? null : message;
+    }
+
+    /** Blocking (io thread only). null = start. Anything that cannot be read lets the start go on. */
+    private String noticeMinimaForStart() {
+        try {
+            final MinimaHtlc.TokenBalance[] bal = new MinimaHtlc.TokenBalance[1];
+            final java.util.concurrent.CountDownLatch read = new java.util.concurrent.CountDownLatch(1);
+            minima.nativeBalance(b -> { bal[0] = b; read.countDown(); }, e -> read.countDown());
+            if (!read.await(8, java.util.concurrent.TimeUnit.SECONDS) || bal[0] == null) return null;
+            String state = noticeFunds(bal[0].sendable, bal[0].confirmed, bal[0].unconfirmed);
+            if ("ok".equals(state)) return null;
+            if ("wait".equals(state)) { SwapLog.w("start refused: MINIMA not spendable yet"); return noticeWaitMessage(); }
+            final String[] addr = new String[1];
+            final java.util.concurrent.CountDownLatch got = new java.util.concurrent.CountDownLatch(1);
+            // Owner, 30 Nov 2026: the MINIMA must land where the notice is paid FROM. tradingAddress() and nativeBalance() go
+            // through the same command channel as the notice's `send` (the Trading Account; the main node under a host).
+            minima.tradingAddress(a -> { addr[0] = a; got.countDown(); }, e -> got.countDown());
+            if (!got.await(8, java.util.concurrent.TimeUnit.SECONDS) || addr[0] == null) return null;
+            if (faucetAskedFor != null && System.currentTimeMillis() - faucetAskedAt < FAUCET_AGAIN_MS) return noticeFaucetMessage(faucetAskedFor, null);
+            String err = null;
+            try {
+                JSONObject r = PriceOracle.httpGet(FAUCET_API + "?address=" + java.net.URLEncoder.encode(addr[0], "UTF-8"));
+                if (!r.optBoolean("status", false)) err = faucetError(r.optString("message", "it refused"));
+            } catch (Exception e) { err = e.getMessage() == null ? "no answer" : e.getMessage(); }
+            if (err == null) { faucetAskedAt = System.currentTimeMillis(); faucetAskedFor = addr[0]; }
+            SwapLog.w("start refused: no MINIMA for the take notice; faucet asked for " + addr[0] + (err == null ? "" : ", it said: " + err));
+            return noticeFaucetMessage(addr[0], err);
+        } catch (Exception e) { return null; }
+    }
+
+    // ---- 0.2.52: a sell waits for SPENDABLE funds (live 30 Nov 2026) ----
+    // A sell sweep started part 2 once part 1's lock had ONE confirmation, but the wallet spends a coin only at depth 3
+    // (the node's MINIMA_CONFIRM_DEPTH; VirtualWallet's `sendable` likewise), so part 1's CHANGE was not spendable yet and
+    // the node refused part 2: "send: Insufficient funds.. you only have 95.68826522 require:110.092292".
+    public static final long SENDABLE_POLL_MS = 10_000, SENDABLE_WAIT_MS = 5 * 60_000;
+    /** 0.2.55 (review of 0.2.54): the most a sell sweep may spend WAITING for change in total, however many locks
+     *  restart the per-part wait. Both hosts stand settlement (claims, refunds, reveals) down while a sweep runs, so an
+     *  unbounded chain of restarts (5 min per lock) would have paused it for half an hour. */
+    public static final long SELL_SWEEP_MAX_WAIT_MS = 15 * 60_000;
+
+    /** null = {@code sendable} covers {@code need}; otherwise the shortfall in exact figures. Compared as BigDecimal; an
+     *  unreadable figure never covers. */
+    static String sendableShortfall(String sendable, String need, String label) {
+        try {
+            if (new BigDecimal(sendable.trim()).compareTo(new BigDecimal(need.trim())) >= 0) return null;
+        } catch (RuntimeException unreadable) { /* falls through: not covered */ }
+        return "have " + sendable + " " + label + " spendable, need " + need + " " + label;
+    }
+
+    /** ONE read of the wallet's SENDABLE balance of the active token — through {@link MinimaHtlc#tokenBalance}, the
+     *  command channel the lock's own `send` uses (the Trading Account, or the node a host supplies; never cmdDirect,
+     *  the bare node whose coins this app cannot send). {@code shortBy}: null = it covers {@code amount}, else the
+     *  shortfall ("have X MxUSD spendable, need Y MxUSD"). {@code unreadable}: the read failed — nothing is known. A
+     *  host's single-sell path calls this before {@link #startMinimaToErc20}, never inside it. */
+    public void sendableShortfall(String amount, java.util.function.Consumer<String> shortBy, java.util.function.Consumer<String> unreadable) {
+        final String label = com.eurobuddha.atomix.TradingContext.shown(com.eurobuddha.atomix.TradingContext.active().coinLabel);
+        minima.tokenBalance(b -> shortBy.accept(sendableShortfall(b.sendable, amount, label)), unreadable);
+    }
+
+    /** For a SELL SWEEP, before each part after the first (a host's own sweep calls this exactly so): {@code done} gets
+     *  null once the wallet's SENDABLE balance covers {@code amount}, or — after {@code maxWaitMs} of reads every
+     *  {@link #SENDABLE_POLL_MS} (0 = one read) — why not, with exact figures. A failed read is retried like a short
+     *  one; if the last read failed, the reason says so. {@code live} false stops it silently (sweep torn down). */
+    public void awaitSendable(String amount, long maxWaitMs, java.util.function.BooleanSupplier live, java.util.function.Consumer<String> done) {
+        readSendable(amount, (int) Math.max(0, maxWaitMs / SENDABLE_POLL_MS), live, done);
+    }
+
+    private void readSendable(String amount, int retriesLeft, java.util.function.BooleanSupplier live, java.util.function.Consumer<String> done) {
+        if (live != null && !live.getAsBoolean()) return;
+        java.util.function.Consumer<String> after = why -> {
+            if (live != null && !live.getAsBoolean()) return;
+            if (why == null || retriesLeft <= 0) { done.accept(why); return; }
+            ui.postDelayed(() -> readSendable(amount, retriesLeft - 1, live, done), SENDABLE_POLL_MS);
+        };
+        sendableShortfall(amount, after, e -> after.accept("the wallet balance could not be read: " + e));
+    }
+
+    /** What a sell sweep says when it stops for funds: how many parts were sent, which were NOT, and why. */
+    public static String sweepStoppedForFunds(int partsSent, int totalParts, String why) {
+        int next = partsSent + 1;
+        String notSent = next == totalParts ? "Part " + next + " of " + totalParts + " was NOT sent"
+                : "Parts " + next + " to " + totalParts + " of " + totalParts + " were NOT sent";
+        return "Sweep stopped — " + partsSent + " of " + totalParts + (totalParts == 1 ? " part" : " parts") + " sent. " + notSent
+                + ": the wallet's change from the last part had not become spendable in time (" + why + ")."
+                + (partsSent > 0 ? " The parts sent continue; unmatched ones refund automatically." : "");
+    }
+
+    // ---- 0.2.53: the parts of a SELL SWEEP are independent (owner, 30 Nov 2026: "independent of each other. And settle
+    // in parallel"; "best price first and then in parallel. Not the largest.") ----
+    // Each part is its own Minima transaction (a transaction's state is shared by all its outputs, so one cannot carry two
+    // HTLCs). Two node-auto-select sends can pick one coin (M3), so parallel parts lock from DISJOINT coins chosen here.
+
+    /** 0.2.54 (review of 0.2.53): the most coins one sweep part may lock from. Every new lock is signed by the Trading
+     *  Account (no new swap starts without one: AtomixAccount.gateNewSwaps), whose posts are capped by SIZE
+     *  (VirtualWallet.MAX_POST_HEX: ~3,000 hex per input proof + ~12,000 per signing key + the transaction). Its own
+     *  consolidation proves 6 inputs at one address always fit; the lock adds only its HTLC state on top, so 6 is the
+     *  count kept — conservative on purpose (a plain send allows 8 with no state). The old cap, 50, let the plan hand a
+     *  part coins the wallet then refused at the lock. Coins spread over several of the account's addresses can still
+     *  exceed the size; the wallet then refuses before signing (nothing signed, the row closed as never locked). */
+    public static final int SELL_PART_MAX_COINS = com.eurobuddha.account.VirtualWallet.MAX_CONSOLIDATE_INPUTS;
+
+    /** For each part, in the order given (best price first — never re-ordered), the whole coins that fund it, or null
+     *  when the coins not yet used cannot. No coin is ever given to two parts, and an unfunded part takes none. Per part
+     *  the wallet's own rule (VirtualWallet.select, from the node's send.selectCoins): the smallest single coin that
+     *  covers it, else the largest coins first, at most {@link #SELL_PART_MAX_COINS}. Public: a host's own sweep plans with it. */
+    public static java.util.List<java.util.List<String>> planSellFunding(java.util.LinkedHashMap<String, BigDecimal> coins,
+                                                                       java.util.List<BigDecimal> parts) {
+        java.util.Set<String> used = new HashSet<>();
+        java.util.List<java.util.List<String>> out = new java.util.ArrayList<>();
+        for (BigDecimal need : parts) {
+            java.util.List<String> pick = null;
+            if (need != null && need.signum() > 0) {
+                String single = null;
+                for (Map.Entry<String, BigDecimal> c : coins.entrySet())
+                    if (!used.contains(c.getKey()) && c.getValue().compareTo(need) >= 0
+                            && (single == null || c.getValue().compareTo(coins.get(single)) < 0)) single = c.getKey();
+                if (single != null) pick = Collections.singletonList(single);
+                else {
+                    java.util.List<String> free = new java.util.ArrayList<>();
+                    for (String k : coins.keySet()) if (!used.contains(k)) free.add(k);
+                    free.sort((x, y) -> coins.get(y).compareTo(coins.get(x)));
+                    java.util.List<String> acc = new java.util.ArrayList<>();
+                    BigDecimal sum = BigDecimal.ZERO;
+                    for (String k : free) {
+                        if (acc.size() >= SELL_PART_MAX_COINS || sum.compareTo(need) >= 0) break;
+                        acc.add(k); sum = sum.add(coins.get(k));
+                    }
+                    if (sum.compareTo(need) >= 0) pick = acc;
+                }
+            }
+            if (pick != null) used.addAll(pick);
+            out.add(pick);
+        }
+        return out;
+    }
+
+    /** One part of a sell sweep: sell {@code sell} of the active token to {@code maker} for {@code buy} of {@code symbol}. */
+    public static final class SellPart {
+        public final Order maker; public final String sell, symbol, buy;
+        public SellPart(Order maker, String sell, String symbol, String buy) {
+            this.maker = maker; this.sell = sell; this.symbol = symbol; this.buy = buy;
+        }
+    }
+
+    /** What a sell sweep needs from its host (UI thread). */
+    public interface SellSweepHost {
+        /** Start part {@code part} (0-based) on exactly these coins: the host's own take-time checks (a maker gone stale),
+         *  then {@link #startMinimaToErc20(Order, String, String, String, java.util.List, String, StartCb)}. */
+        void start(int part, SellPart p, java.util.List<String> coins, String coinsTotal, StartCb cb);
+        /** Every part's line, best price first, each time one changes; {@code finished} once every part is final. */
+        void report(java.util.List<String> lines, boolean finished);
+    }
+
+    /** Run a SELL SWEEP whose parts are independent. Funding is planned up front from the wallet's spendable coins
+     *  ({@link MinimaHtlc#mySpendableCoins}: depth ≥ 3, not in the mempool) less every coin reserved elsewhere, walking
+     *  the parts best price first ({@link #planSellFunding}); every funded part starts at once, in that order, without
+     *  waiting on any other. A part the free coins cannot fund WAITS — re-planned every {@link #SENDABLE_POLL_MS} for
+     *  {@link #SENDABLE_WAIT_MS} — for change (its own coins, or a part's change once spendable), unless even the
+     *  wallet's unconfirmed funds plus the change still to come cannot cover it, when it is not sent at once. A failure,
+     *  refusal or wait of one part never stops or delays another. The host's sweep driver calls this.
+     *  0.2.54 (review of 0.2.53): the change of a part that locked (or MAY have) stays counted as still to come for the
+     *  whole wait — a posted lock's change is in no balance until its block, so dropping it when the part answered
+     *  reported the 30 Nov sweep's part 2 unfundable ten seconds later; and every lock, or lock that may have gone out,
+     *  restarts the wait for the parts still waiting (each hop of change needs mining plus 3 blocks; bounded, as each
+     *  part answers once). */
+    public void sellSweep(java.util.List<SellPart> parts, SellSweepHost host) {
+        if (parts == null || parts.isEmpty()) { host.report(Collections.emptyList(), true); return; }
+        new SellSweep(parts, host).step();
+    }
+
+    private static final int WAITING = 0, LOCKING = 1, DONE = 2;   // a sell-sweep part's state
+
+    private final class SellSweep {
+        final java.util.List<SellPart> parts; final SellSweepHost host;
+        final String label = com.eurobuddha.atomix.TradingContext.shown(com.eurobuddha.atomix.TradingContext.active().coinLabel);
+        final int[] state; final String[] line; final BigDecimal[] change;
+        final java.util.Set<String> assigned = new HashSet<>();   // coins handed to a part still starting
+        final int waitPolls = (int) (SENDABLE_WAIT_MS / SENDABLE_POLL_MS);
+        int retriesLeft = waitPolls, totalLeft = (int) (SELL_SWEEP_MAX_WAIT_MS / SENDABLE_POLL_MS);
+
+        SellSweep(java.util.List<SellPart> parts, SellSweepHost host) {
+            this.parts = new java.util.ArrayList<>(parts); this.host = host;
+            state = new int[parts.size()]; line = new String[parts.size()]; change = new BigDecimal[parts.size()];
+            for (int i = 0; i < line.length; i++) { line[i] = "planning"; change[i] = BigDecimal.ZERO; }
+        }
+
+        private String head(int i) { return "Part " + (i + 1) + " of " + parts.size() + " (" + parts.get(i).sell + " " + label + "): "; }
+
+        private void report() {
+            java.util.List<String> out = new java.util.ArrayList<>();
+            boolean finished = true;
+            for (int i = 0; i < line.length; i++) { out.add(head(i) + line[i]); if (state[i] != DONE) finished = false; }
+            host.report(out, finished);
+        }
+
+        /** A part that sent nothing: final, and no change of it is coming. */
+        private void finish(int i, String why) { state[i] = DONE; line[i] = why; change[i] = BigDecimal.ZERO; }
+
+        /** A part whose lock went out (or may have): final, its change still counted as coming, and every waiting part
+         *  gets a fresh wait — that change needs mining plus 3 blocks before it can fund one. */
+        private void sent(int i, String why) { state[i] = DONE; line[i] = why; retriesLeft = Math.min(waitPolls, totalLeft); }
+
+        void step() {
+            minima.mySpendableCoins(coins -> minima.tokenBalance(b -> plan(coins, b.unconfirmed), e -> plan(coins, "0")),
+                    this::unreadable);
+        }
+
+        /** A failed read is retried like a wait; once out of time, every waiting part is not sent, saying why. */
+        private void unreadable(String e) {
+            for (int i = 0; i < state.length; i++) if (state[i] == WAITING) {
+                if (retriesLeft <= 0) finish(i, "not sent: the wallet's coins could not be read (" + e + ")");
+                else line[i] = "waiting: the wallet's coins could not be read (" + e + "), reading again";
+            }
+            next();
+        }
+
+        private void plan(org.json.JSONArray coins, String unconfirmed) {
+            java.util.Set<String> held;
+            synchronized (CP_LOCKING) {
+                held = pinnedCoins();
+                for (String v : cpInFlight.values()) if (v != null) for (String u : v.split(",")) if (!u.isEmpty()) held.add(u);
+            }
+            held.addAll(assigned);
+            java.util.LinkedHashMap<String, BigDecimal> free = new java.util.LinkedHashMap<>();
+            BigDecimal freeTotal = BigDecimal.ZERO;
+            for (int k = 0; k < coins.length(); k++) {
+                JSONObject c = coins.optJSONObject(k);
+                String id = c == null ? "" : c.optString("coinid", "");
+                if (id.isEmpty() || held.contains(id) || !MinimaHtlc.isHex(id)) continue;
+                try {
+                    BigDecimal a = new BigDecimal(MinimaHtlc.coinAmount(c));
+                    if (a.signum() > 0 && free.put(id, a) == null) freeTotal = freeTotal.add(a);
+                } catch (RuntimeException unreadableAmount) { /* skipped: never pinned */ }
+            }
+            java.util.List<Integer> open = new java.util.ArrayList<>();
+            java.util.List<BigDecimal> needs = new java.util.ArrayList<>();
+            for (int i = 0; i < state.length; i++) if (state[i] == WAITING) {
+                BigDecimal need;
+                try { need = new BigDecimal(parts.get(i).sell.trim()); } catch (RuntimeException bad) { finish(i, "not sent: unreadable amount " + parts.get(i).sell); continue; }
+                open.add(i); needs.add(need);
+            }
+            java.util.List<java.util.List<String>> funded = planSellFunding(free, needs);
+            BigDecimal leftover = freeTotal, incoming = dec(unconfirmed);
+            java.util.List<Runnable> starts = new java.util.ArrayList<>();
+            for (int k = 0; k < open.size(); k++) {
+                java.util.List<String> pick = funded.get(k);
+                if (pick == null) continue;
+                final int i = open.get(k);
+                BigDecimal total = BigDecimal.ZERO;
+                for (String id : pick) total = total.add(free.get(id));
+                leftover = leftover.subtract(total);
+                change[i] = total.subtract(needs.get(k));
+                state[i] = LOCKING; line[i] = "locking";
+                assigned.addAll(pick);
+                final java.util.List<String> coinsForPart = pick;
+                final String totalText = total.toPlainString();
+                starts.add(() -> startPart(i, coinsForPart, totalText));
+            }
+            // change still to come: of every part locking, locked or that may have locked (a failure zeroed its own)
+            for (BigDecimal c : change) incoming = incoming.add(c);
+            // the most one part can still be given: the largest SELL_PART_MAX_COINS coins no funded part took
+            java.util.Set<String> taken = new HashSet<>();
+            for (java.util.List<String> pick : funded) if (pick != null) taken.addAll(pick);
+            java.util.List<BigDecimal> rest = new java.util.ArrayList<>();
+            for (Map.Entry<String, BigDecimal> c : free.entrySet()) if (!taken.contains(c.getKey())) rest.add(c.getValue());
+            rest.sort(Collections.reverseOrder());
+            BigDecimal widest = BigDecimal.ZERO;
+            for (int k = 0; k < Math.min(rest.size(), SELL_PART_MAX_COINS); k++) widest = widest.add(rest.get(k));
+            for (int k = 0; k < open.size(); k++) {
+                if (funded.get(k) != null) continue;
+                int i = open.get(k);
+                String figures = "have " + leftover.stripTrailingZeros().toPlainString() + " " + label + " spendable, need " + parts.get(i).sell + " " + label;
+                if (leftover.compareTo(needs.get(k)) >= 0 && widest.compareTo(needs.get(k)) < 0)
+                    finish(i, "not sent: it needs more than " + SELL_PART_MAX_COINS + " of the wallet's coins, more than one Trading Account"
+                            + " transaction can carry — consolidate first, the wallet screen's CONSOLIDATE (have " + leftover.stripTrailingZeros().toPlainString()
+                            + " " + label + " spendable in " + rest.size() + " coins, need " + parts.get(i).sell + " " + label + ")");
+                else if (retriesLeft <= 0) finish(i, "not sent: its change did not become spendable in time (" + figures + ")");
+                else if (leftover.add(incoming).compareTo(needs.get(k)) < 0)
+                    finish(i, "not sent: the wallet cannot fund it (" + figures + ", and only " + incoming.stripTrailingZeros().toPlainString() + " " + label + " is still confirming)");
+                else line[i] = "waiting for change to become spendable (" + figures + ")";
+            }
+            report();
+            for (Runnable r : starts) r.run();   // best price first, each without waiting on the others
+            next();
+        }
+
+        private void startPart(int i, java.util.List<String> coins, String total) {
+            final boolean[] answered = {false};
+            host.start(i, parts.get(i), coins, total, new StartCb() {
+                public void ok(String hash) {
+                    if (answered[0]) return; answered[0] = true;
+                    assigned.removeAll(coins);   // spent in the mempool now: no coin read offers them again
+                    sent(i, "locked, swap " + hash);
+                    report();
+                }
+                public void err(String m) {
+                    if (answered[0]) return; answered[0] = true;
+                    assigned.removeAll(coins);   // the engine keeps them reserved if the lock may have posted
+                    // the pinned lock tags every txnpost failure "POSTED:" (it may have gone out); any other error is a
+                    // refusal before anything was posted. The tag is internal: the person reads the node's words.
+                    if (m != null && m.startsWith("POSTED:"))
+                        sent(i, "MAY have locked (" + m.substring("POSTED:".length()) + "): its swap card stays open until the lock is found or refunded");
+                    else finish(i, "failed: " + m);
+                    report();
+                }
+            });
+        }
+
+        /** Poll again while any part waits. */
+        private void next() {
+            boolean waiting = false;
+            for (int s : state) if (s == WAITING) waiting = true;
+            if (!waiting) return;
+            retriesLeft--; totalLeft--;
+            if (totalLeft <= 0) retriesLeft = 0;   // the whole sweep's waiting limit: the next plan ends every waiting part
+            ui.postDelayed(this::step, SENDABLE_POLL_MS);
+        }
+    }
+
+    /** What a single sell says when the wallet cannot send it now. Nothing was reserved, recorded or locked. */
+    public static String notSendableMessage(String shortBy) {
+        return NOT_STARTED + "The wallet cannot send this sell now: " + shortBy + ".";
+    }
+
     static String gasShortfallMessage(String shortEth, String ethAddress) {
         return "This swap needs about " + shortEth + " more ETH for gas. Send ETH on Ethereum to "
                 + (ethAddress == null || ethAddress.isEmpty()
@@ -1097,7 +1631,7 @@ public final class SwapEngine {
                 runMinimaChecks(block);
                 keepWallet();
                 noteTimeouts(block);
-                submitIo(() -> runEthChecks(block));
+                submitIo(() -> { readStartGas(); runEthChecks(block); });
                 // H2: the market-history collector scans the WHOLE shared HTLC address (heavy) on the node's
                 // SINGLE command thread. Run it at most every MARKET_MIN_INTERVAL_MS, and SKIP it entirely while
                 // a claim is pending — so a time-critical claim (racing a counter-leg timelock) is never starved
@@ -1517,7 +2051,13 @@ public final class SwapEngine {
             // is the fund-safety boundary), replacing the ladder acceptance gate.
             OtcDb.Deal d = otcLpDeal(hash);
             if (d == null || !otcVerifySell(coin, d, reqTokenAddr)) return;
-        } else if (!acceptTakerSellMinima(coin, reqTokenAddr)) return;   // must match my published order
+        } else {
+            // Take minimum: a NEW take worth under $1 of USDT (what they asked me to pay) is declined. A take I have already
+            // begun answering has a row (recorded before the counter-leg broadcast) and is left to lockEthCounterLeg as before.
+            final String tooSmall = db.getSwap(hash) == null ? Order.takeTooSmall(Order.usdWorth(MinimaHtlc.stateAt(coin, 1))) : null;
+            if (tooSmall != null) { recordDecline(hash, "Maker declined: " + tooSmall, true); return; }
+            if (!acceptTakerSellMinima(coin, reqTokenAddr)) return;   // must match my published order
+        }
         final JSONObject operationCoin;
         try { operationCoin = new JSONObject(coin.toString()); }
         catch (org.json.JSONException invalid) { return; }
@@ -1984,7 +2524,7 @@ public final class SwapEngine {
         if (cur != null && SwapDb.ST_COMPLETE.equals(cur.status)) return;
         if (!db.haveCollect(hash)) db.logEvent(hash, SwapDb.EV_COLLECT, "ETH", "", "confirmed on-chain");
         db.setSwapStatus(hash, SwapDb.ST_COMPLETE);
-        ui.post(() -> { notifier.notify("Swap complete", "Withdrew your " + s.buyToken); notifier.onSwapsChanged(); });
+        ui.post(() -> { notifier.notify("Swap complete", "Withdrew your " + com.eurobuddha.atomix.TradingContext.shown(s.buyToken)); notifier.onSwapsChanged(); });
     }
 
     /** Finalize a refund once the contract confirms it. Idempotent (single terminal write + notify). */
@@ -2024,7 +2564,8 @@ public final class SwapEngine {
      *  {@link SwapDb#EV_NEVER_LOCKED} event naming both endpoints and what each read). Any read failure or
      *  disagreement leaves it as it is; the next pair is tried after the retry window. (package-private for tests) */
     void finalizeIfNeverLocked(EthHtlc eth, SwapDb.Swap s) {
-        if (s.myLegIsMinima || s.myTimelock <= 0 || !ownEthLockPending(s.status)) return;
+        if (s.myLegIsMinima) { finalizeIfMinimaNeverLocked(s); return; }
+        if (s.myTimelock <= 0 || !ownEthLockPending(s.status)) return;
         long notBefore = s.myTimelock + NEVER_LOCKED_MARGIN_SECS;
         if (nowUnix() <= notBefore || !tryEthAttempt("neverLocked:" + s.hash)) return;
         String evidence = null;
@@ -2048,6 +2589,72 @@ public final class SwapEngine {
         db.setSwapStatus(s.hash, SwapDb.ST_ERROR);
         SwapLog.w("swap " + s.hash + ": ETH lock never landed — " + evidence);
         ui.post(notifier::onSwapsChanged);
+    }
+
+    /** 0.2.52, the Minima twin of the rule above: a SELL I started whose Minima lock never landed (a refused send before
+     *  0.2.52, or a reply lost on a lock that never mined) stays STARTED, "waiting for the maker", forever. Called from
+     *  {@link #checkEthContractFor} only when the Ethereum read for its hash returned NO contract. {@link
+     *  #minimaGhostEvidence} decides from the row and its recorded chain evidence; then the evidence event first, then
+     *  ERROR, exactly as above. Nothing here reads a chain or moves a coin, and every refund path keeps running for an
+     *  ERROR row (sweepExpiredMinima, scanMyHtlcByKey), so a lock that lands after this is still refunded. */
+    private void finalizeIfMinimaNeverLocked(SwapDb.Swap s) {
+        if (s.hash == null) return;
+        final String evidence = minimaGhostEvidence(s, db.getEvents(s.hash), db.rememberedLockCoin(s.hash), EthHtlc.contractId(s.hash));
+        if (evidence == null) return;
+        SwapDb.Swap cur = db.getSwap(s.hash);
+        if (cur == null || !SwapDb.ST_STARTED.equals(cur.status) || db.hasEvent(s.hash, SwapDb.EV_NEVER_LOCKED)) return;
+        db.logEvent(s.hash, SwapDb.EV_NEVER_LOCKED, "minima", "", evidence);
+        db.setSwapStatus(s.hash, SwapDb.ST_ERROR);
+        SwapLog.w("swap " + s.hash + ": Minima lock never landed — " + evidence);
+        ui.post(notifier::onSwapsChanged);
+    }
+
+    /** Events that show a lock existed, moved, or that the secret left this device: any one of them and the row is never
+     *  called never-locked. */
+    private static final java.util.Set<String> LOCK_EXISTED = new java.util.HashSet<>(java.util.Arrays.asList(
+            SwapDb.EV_STARTED, SwapDb.EV_CPSENT, SwapDb.EV_COLLECT, SwapDb.EV_EXPIRED, SwapDb.EV_MINIMA_CLAIM_SUBMITTED,
+            SwapDb.EV_MINIMA_REFUND_SUBMITTED, SwapDb.EV_SECRET_OUT, SwapDb.EV_REFUND_SENT, SwapDb.EV_LOCK_SPENT,
+            SwapDb.EV_LOCK_PRESENT, SwapDb.EV_ETH_LEG_REFUNDED, SwapDb.EV_NEVER_LOCKED));
+
+    private static final java.util.regex.Pattern ABSENT_BLOCKS = java.util.regex.Pattern.compile("read at minima blocks (\\d{1,18}) and (\\d{1,18})");
+
+    /** The evidence that the sell {@code s} never locked anything, or null. ALL of:
+     *  <ol><li>a sell I started: role INITIATOR, direction MINIMA_TO_ERC20, my leg Minima, status STARTED, a timelock;</li>
+     *  <li>no lock coin ever recorded ({@link SwapDb#rememberLockCoin} is written the first time ANY scan sees my lock);</li>
+     *  <li>none of {@link #LOCK_EXISTED}: no acknowledged lock, claim, refund, collect, revealed secret, "present"
+     *      reading, spent reading or Ethereum-leg event;</li>
+     *  <li>{@link SwapDb#EV_LOCK_ABSENT}: two readings at live chain tips at least {@link #LOCK_GONE_CONFIRM_BLOCKS}
+     *      apart, the first at least {@link #REFUND_EVIDENCE_MARGIN_BLOCKS} (~1 h) past the timelock, each made only after a deep scan (both HTLC addresses, depth
+     *      {@link #REFUND_SCAN_DEPTH}, megammr) found nothing, each a depth-free {@code coins relevant:true} read of both
+     *      HTLC addresses filtered by the hash that found no lock of mine, the second after the node's keys were re-read
+     *      (see {@link #observeLock}). Every read failure wrote nothing, so a failure can never reach here;</li>
+     *  <li>the caller's Ethereum read found no contract for the hash ({@code contractId}): the secret never went into a
+     *      contract, so no maker could have claimed my lock with it.</li></ol>
+     *  Why depth is covered: the deep scan alone only reaches {@link #REFUND_SCAN_DEPTH} blocks back (past
+     *  myTimelock − {@link #TIMELOCK_BLOCKS} + {@link #REFUND_SCAN_DEPTH} a lock made at the start would be older than
+     *  its walk, unless the node runs MegaMMR), so it is NOT the absence evidence. The relevant:true read is: the node
+     *  carries an unspent coin holding my key forward at any age, so it covers the lock's whole possible lifetime (no
+     *  lock can predate the row). A lock that existed and was SPENT is excluded by 3, 4 and 6: my own refund records the
+     *  coin and its events, and a maker's claim needs the secret, which leaves only through my Ethereum withdraw (status
+     *  CLAIMING, EV_SECRET_OUT, and a contract). Package-private for tests. */
+    static String minimaGhostEvidence(SwapDb.Swap s, java.util.List<SwapDb.Event> events, JSONObject rememberedCoin,
+                                      String contractId) {
+        if (s == null || s.hash == null || !"INITIATOR".equals(s.role) || !"MINIMA_TO_ERC20".equals(s.direction)
+                || !s.myLegIsMinima || !SwapDb.ST_STARTED.equals(s.status) || s.myTimelock <= 0) return null;
+        long notBefore = s.myTimelock + REFUND_EVIDENCE_MARGIN_BLOCKS;
+        if (rememberedCoin != null || events == null) return null;
+        String absent = null;
+        for (SwapDb.Event e : events) {
+            if (LOCK_EXISTED.contains(e.event)) return null;
+            if (SwapDb.EV_LOCK_ABSENT.equals(e.event) && absent == null) absent = e.note;
+        }
+        if (absent == null) return null;
+        java.util.regex.Matcher m = ABSENT_BLOCKS.matcher(absent);
+        if (!m.find()) return null;
+        long first = Long.parseLong(m.group(1)), second = Long.parseLong(m.group(2));
+        if (first < notBefore || second < first + LOCK_GONE_CONFIRM_BLOCKS) return null;
+        return "no lock found on chain: " + absent + "; no lock coin ever recorded; getContract " + contractId
+                + " returned no contract; both readings past timelock " + s.myTimelock + " + " + REFUND_EVIDENCE_MARGIN_BLOCKS + " blocks";
     }
 
     private static boolean ownEthLockPending(String status) {
@@ -2284,6 +2891,9 @@ public final class SwapEngine {
             if (d == null || !otcVerifyBuy(c, d)) return;
         } else {
             if (myOrder == null) return;                                  // order not loaded yet — retry next cycle
+            // Take minimum: a NEW take (no row — returned above) worth under $1 of USDT is declined; my own minimum still applies after.
+            final String tooSmall = Order.takeTooSmall(Order.usdWorth(EthWallet.format(c.amount, decimalsOf(c.tokenContract), 18)));
+            if (tooSmall != null) { declineNote(hash, tooSmall); return; }
             if (!acceptTakerBuyMinima(c)) { declineNote(hash, "it didn't fit any level of your ladder (price, level size, or minimum)"); return; }
         }
         // Claim a burst slot AND the cross-engine per-hash marker atomically (under the shared CP_LOCKING monitor):
@@ -2346,6 +2956,7 @@ public final class SwapEngine {
                     if (!attempt.current()) { attempt.release(); return; }
                     java.util.Set<String> used = new java.util.HashSet<>();   // coinids reserved by other in-flight locks (values are comma-joined lists)
                     for (String v : cpInFlight.values()) if (v != null && !v.isEmpty()) for (String u : v.split(",")) if (!u.isEmpty()) used.add(u);
+                    used.addAll(pinnedCoins());   // 0.2.53: coins a sell-sweep part holds
                     java.util.List<String> ids = new java.util.ArrayList<>();
                     java.util.List<java.math.BigDecimal> amts = new java.util.ArrayList<>();
                     for (int i = 0; i < coins.length(); i++) {

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import com.goterl.lazysodium.LazySodium;
@@ -30,8 +30,10 @@ public final class SwapOrderBook {
      *  orders land on the SAME shared book the corresponding legacy app used. */
     public static String address() { return TradingContext.active().orderBookAddr; }
 
-    /** ~1 hour of Minima blocks — orders older than this are treated as stale. */
+    /** ~1 hour of Minima blocks: how far back the book is READ. Whether an order is live is decided per order by
+     *  {@link #liveAt} (at most 42 blocks); older coins are still read so a maker's newest coin decides. */
     public static final int SCAN_DEPTH = (60 * 60) / MinimaHtlc.MINIMA_BLOCK_TIME;
+    public static final String TIP_ERROR = "could not read the chain tip, so no order can be judged live yet";
 
     public static final String MARKET_ERROR = "Market changed; refresh and try again.";
     private static boolean current(Order order, long generation) {
@@ -146,7 +148,11 @@ public final class SwapOrderBook {
         if (!current(order, generation) || !authorized.getAsBoolean()) { cb.onFailed(MARKET_ERROR); return; }
         final String destination = order.market.orderBookAddr;
         try {
+            // The make floor, at the one place every order is signed (after publishFresh's balance clamps): a level
+            // worth under $5 is not published; an order left with none goes out as the no-liquidity tombstone.
+            order.dropUnderFloor();
             order.ts = System.currentTimeMillis();
+            order.keepAliveSecs = Order.KEEPALIVE_SECS;   // the promise every publish keeps (MainActivity.REPUBLISH_INTERVAL_MS)
             order.commsPublicId = id.publicId();
             byte[] msg = order.toJson().toString().getBytes(StandardCharsets.UTF_8);
             byte[] sig = new byte[Sign.BYTES];
@@ -191,20 +197,60 @@ public final class SwapOrderBook {
             @Override public void onResult(JSONObject j) {
                 if (market != TradingContext.active()) { err.accept(MARKET_ERROR); return; }
                 Object resp = j.opt("response");
-                JSONArray coins = resp instanceof JSONArray ? (JSONArray) resp : new JSONArray();
-                Map<String, Order> book = new LinkedHashMap<>();
-                for (int i = 0; i < coins.length(); i++) {
-                    JSONObject coin = coins.optJSONObject(i);
-                    Order o = verifyCoin(ls, coin);
-                    if (o == null) continue;
-                    o.market = market;
-                    mergeFreshest(book, o);
-                }
-                if (market != TradingContext.active()) { err.accept(MARKET_ERROR); return; }
-                ok.accept(book);
+                final JSONArray coins = resp instanceof JSONArray ? (JSONArray) resp : new JSONArray();
+                // The tip is read AFTER the coins, so every coin read is at or below it: the age test uses the tip this
+                // scan was made at, never a cached block. No tip, no book — an order that cannot be dated is not live.
+                node.cmd("block", new NodeApi.Cb() {
+                    @Override public void onResult(JSONObject b) {
+                        if (market != TradingContext.active()) { err.accept(MARKET_ERROR); return; }
+                        long tip = tipOf(b);
+                        if (tip <= 0) { err.accept(TIP_ERROR); return; }
+                        Map<String, Order> book = new LinkedHashMap<>();
+                        for (int i = 0; i < coins.length(); i++) {
+                            Order o = verifyCoin(ls, coins.optJSONObject(i));
+                            if (o == null) continue;
+                            o.market = market;
+                            mergeFreshest(book, o);
+                        }
+                        dropStale(book, tip);
+                        if (market != TradingContext.active()) { err.accept(MARKET_ERROR); return; }
+                        ok.accept(book);
+                    }
+                    @Override public void onError(String m) { err.accept(TIP_ERROR); }
+                });
             }
             @Override public void onError(String m) { err.accept(m); }
         });
+    }
+
+    /** The {@code block} reply's tip: {@code response.block} as a whole number, else 0 (unreadable). */
+    static long tipOf(JSONObject reply) {
+        JSONObject r = reply == null ? null : reply.optJSONObject("response");
+        return r == null ? 0 : wholeBlock(r.opt("block"));
+    }
+    /** A block number from node JSON ("2447190" or 2447190), else -1. */
+    private static long wholeBlock(Object v) {
+        String s = v == null ? "" : v.toString().trim();
+        if (!s.matches("[0-9]{1,18}")) return -1;
+        return Long.parseLong(s);
+    }
+
+    /** THE stale-maker rule, applied where the verified book is built — AFTER the freshest-per-signer merge, so a
+     *  maker's newest coin decides: when it has aged out the maker is gone, and an older coin can never resurface.
+     *  Stamps every kept order with the tip it was judged at (the take dialog's "last seen"). */
+    static void dropStale(Map<String, Order> book, long tip) {
+        for (java.util.Iterator<Order> it = book.values().iterator(); it.hasNext(); ) {
+            Order o = it.next();
+            o.scanTip = tip;
+            if (!liveAt(o, tip)) it.remove();
+        }
+    }
+
+    /** True iff the coin carrying {@code o} is at most {@link Order#liveWindowBlocks} blocks old at {@code tip}. An
+     *  undated order, or an unknown tip, is never live. A coin above the tip (read just after it) is age 0. */
+    public static boolean liveAt(Order o, long tip) {
+        if (o == null || tip <= 0 || o.createdBlock < 0) return false;
+        return tip - o.createdBlock <= Order.liveWindowBlocks(o.keepAliveSecs);
     }
 
     /** Freshest-per-signer merge: keep {@code o} only if it's newer (by {@code ts}) than the order already held
@@ -221,6 +267,11 @@ public final class SwapOrderBook {
     public static boolean makerLive(Order cur, String sym, boolean sellMinima) {
         if (cur == null) return false;
         return !(sellMinima ? cur.effectiveBids(sym) : cur.effectiveAsks(sym)).isEmpty();
+    }
+    /** The take-time guard: {@link #makerLive(Order, String, boolean)} AND still young enough at the chain tip read
+     *  right before the lock ({@link #liveAt}) — a maker that aged out after the book was shown is refused. */
+    public static boolean makerLive(Order cur, String sym, boolean sellMinima, long tip) {
+        return liveAt(cur, tip) && makerLive(cur, sym, sellMinima);
     }
 
     /** Balance-clamped take cap of a single level, in mxUSDT — how much a taker can actually lift from THIS level
@@ -263,6 +314,7 @@ public final class SwapOrderBook {
             Order o = Order.fromJson(new JSONObject(new String(msg, StandardCharsets.UTF_8)));
             o.signerPk = "0x" + Hex.to(pk);
             o.coinid = coin.optString("coinid", "");
+            o.createdBlock = wholeBlock(coin.opt("created"));   // -1 when absent or malformed: never live
             return o;
         } catch (Exception e) {
             return null;

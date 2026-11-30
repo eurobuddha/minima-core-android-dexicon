@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/main/java/com/eurobuddha/atomix/TradingContext.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/TradingContext.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix;
 
 import android.content.SharedPreferences;
@@ -128,6 +128,15 @@ public enum TradingContext {
      * <p>Deliberately does NOT match the bare "USDT" — that is the ERC20 leg's symbol on EVERY swap in BOTH
      * markets, so matching it would attribute every row to the dollar market.
      */
+    /** A stored leg label as it is SHOWN (0.2.49). Rows written before the rename carry "mxUSDT"; every screen, notice
+     *  and inspect line prints this, never the stored spelling. An Ethereum symbol ("USDT") is returned as written: it
+     *  is the real ERC-20 on the Ethereum leg, the one place USDT is the right word. */
+    public static String shown(String stored) {
+        if (stored == null) return "";
+        TradingContext c = forCoinLabel(stored);
+        return c == null ? stored : c.coinLabel;
+    }
+
     public static TradingContext forCoinLabel(String label) {
         if (label == null) return null;
         String l = label.trim();

@@ -1,10 +1,11 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/test/java/com/eurobuddha/atomix/swap/HtlcTxnConstructionTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/test/java/com/eurobuddha/atomix/swap/HtlcTxnConstructionTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -41,6 +42,9 @@ public class HtlcTxnConstructionTest {
     private static final String TOKEN = MinimaHtlc.USDT_TOKENID;
     private static final String NOTIFY = MinimaHtlc.NOTIFY;
     private static final String MY_ADDR = "MxMYADDR";
+    /** What `getaddress` answers NOW: the wallet's own current address, distinct from the persisted identity MY_ADDR. */
+    private static final String WALLET_ADDR = "MxG0WALLET" + "A".repeat(32);
+    private String getaddressError;   // non-null: `getaddress` fails with this
     private static final String MY_PK = "0x0BC0FFEE";
 
     private JSONObject checkReply;
@@ -61,8 +65,10 @@ public class HtlcTxnConstructionTest {
             resp.put("status", true);
             resp.put("response", new JSONObject()
                     .put("txpowid", "0xTXPOW")
-                    .put("miniaddress", MY_ADDR)
+                    .put("miniaddress", command.equals("getaddress") ? WALLET_ADDR : MY_ADDR)
                     .put("publickey", MY_PK));
+            if (command.equals("getaddress") && getaddressError != null)
+                resp = new JSONObject().put("status", false).put("error", getaddressError);
             cb.onResult(command.startsWith("txncheck ") ? checkReply : resp);
             return null;
         }).when(node).cmd(anyString(), any(NodeApi.Cb.class));
@@ -131,6 +137,36 @@ public class HtlcTxnConstructionTest {
     }
 
     // ---- LOCK ----
+
+    /** 0.2.55: the keeper's split moves the WHOLE sendable balance — to the wallet's own address read now, never the
+     *  persisted identity; a failed read sends nothing. */
+    @Test public void splitSendsToTheWalletsOwnAddressNeverThePersistedIdentity() {
+        commands.clear();
+        final String[] out = {null, null};
+        htlc.splitCoins(4, "100", new MinimaHtlc.PostCb() {
+            @Override public void ok(String id) { out[0] = id; }
+            @Override public void err(String m) { out[1] = m; }
+        });
+        String send = null;
+        for (String c : commands) if (c.startsWith("send ")) send = c;
+        assertNotNull("the split was sent", send);
+        assertTrue(send, send.contains(" address:" + WALLET_ADDR + " "));
+        assertFalse(send, send.contains(MY_ADDR + " "));
+        assertEquals("0xTXPOW", out[0]);
+    }
+
+    @Test public void splitSendsNothingWhenTheWalletsAddressCannotBeRead() {
+        commands.clear();
+        getaddressError = "node busy";
+        final String[] out = {null, null};
+        htlc.splitCoins(4, "100", new MinimaHtlc.PostCb() {
+            @Override public void ok(String id) { out[0] = id; }
+            @Override public void err(String m) { out[1] = m; }
+        });
+        for (String c : commands) assertFalse(c, c.startsWith("send "));
+        assertNotNull(out[1]);
+        assertTrue(out[1], out[1].contains("so nothing was sent"));
+    }
 
     @Test public void lockWritesAllSevenStatePortsAndGrainsAmount() throws Exception {
         htlc.lock("0.15", "150000", TOKEN_ERC20, "0xFEEDFACE", "0xBEEFCAFE",
@@ -255,6 +291,47 @@ public class HtlcTxnConstructionTest {
 
     // ---- LOCK-FROM-COINS (the responder's REAL mxUSDT counter-leg lock) ----
 
+    private static int indexOfPrefix(List<String> cmds, String verb) {
+        for (int i = 0; i < cmds.size(); i++) if (cmds.get(i).startsWith(verb + " ")) return i;
+        return -1;
+    }
+
+    /** 0.2.54: no readable wallet address for the change → an UNTAGGED error (nothing was built or posted, so the pinned
+     *  sell path closes the row as refused and frees the coins), never a change output to the persisted identity. */
+    @Test public void lockFromCoinsWithAnUnreadableWalletAddressBuildsNothing() throws Exception {
+        for (String failure : new String[]{"node busy", null}) {
+            commands.clear();
+            getaddressError = failure;
+            final String[] err = {null};
+            if (failure == null) {   // a reply with no valid address
+                doAnswer(inv -> {
+                    String c = inv.getArgument(0); commands.add(c);
+                    ((NodeApi.Cb) inv.getArgument(1)).onResult(new JSONObject().put("status", true).put("response",
+                            new JSONObject().put("miniaddress", c.equals("getaddress") ? "0xNOTANMXADDRESS" : MY_ADDR).put("publickey", MY_PK)));
+                    return null;
+                }).when(node).cmd(anyString(), any(NodeApi.Cb.class));
+            }
+            htlc.lockFromCoins(java.util.Arrays.asList("0xC1"), "0.30", "0.1", "150000", "minima",
+                    "0xFEEDFACE", "0xBEEFCAFE", "0xDEADBEEF", 987654, "FALSE", new MinimaHtlc.PostCb() {
+                        public void ok(String t) { fail("must not lock"); }
+                        public void err(String m) { err[0] = m; }
+                    });
+            assertNotNull(err[0]);
+            assertFalse("untagged: nothing was posted", err[0].startsWith("POSTED:"));
+            assertTrue(err[0], err[0].startsWith("the wallet's own address for the change could not be read ("));
+            assertEquals("only the reads ran", -1, indexOfPrefix(commands, "txncreate"));
+            assertEquals(-1, indexOfPrefix(commands, "txnpost"));
+        }
+    }
+
+    /** No change: no address read is needed and none is made. */
+    @Test public void lockFromCoinsWithNoChangeReadsNoAddress() throws Exception {
+        htlc.lockFromCoins(java.util.Arrays.asList("0xC1"), "0.1", "0.1", "150000", "minima",
+                "0xFEEDFACE", "0xBEEFCAFE", "0xDEADBEEF", 987654, "FALSE", post());
+        assertFalse(commands.contains("getaddress"));
+        assertEquals("the HTLC output only", 1, allContaining(commands, "txnoutput").size());
+    }
+
     @Test public void lockFromCoinsPinsCoinsBuildsStateAndConservesValue() throws Exception {
         // The ERC20->mxUSDT responder locks YOUR mxUSDT via this path (pinned coins, explicit change), NOT the
         // send-path lock(). It was previously untested despite being a primary fund path. Two coins totalling
@@ -286,8 +363,12 @@ public class HtlcTxnConstructionTest {
                 htlcOut.contains("amount:0.123456 ") && htlcOut.contains("address:" + HTLC_ADDR)
                         && htlcOut.contains("tokenid:" + TOKEN) && htlcOut.contains("storestate:true"));
         assertTrue("change = totalSelected(0.30) - grained lock(0.123456) = 0.176544, back to me, no state",
-                change.contains("amount:0.176544 ") && change.contains("address:" + MY_ADDR)
-                        && change.contains("storestate:false"));
+                change.contains("amount:0.176544 ") && change.contains("storestate:false"));
+        // 0.2.54 (review of 0.2.53): the change goes to the wallet's own address read now, never the persisted identity
+        assertTrue(change, change.contains("address:" + WALLET_ADDR));
+        assertFalse(change, change.contains("address:" + MY_ADDR));
+        assertTrue("the address is read before anything is built",
+                commands.indexOf("getaddress") >= 0 && commands.indexOf("getaddress") < indexOfPrefix(commands, "txncreate"));
 
         // no burn: locked + change == the coins we spent
         assertEquals("locked + change == totalSelected", 0,

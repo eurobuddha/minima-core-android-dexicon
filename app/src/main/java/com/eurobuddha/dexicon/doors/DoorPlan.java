@@ -144,7 +144,9 @@ public final class DoorPlan {
     public static final class Plan {
         public final boolean sell; public final List<Leg> legs = new ArrayList<>();
         public double target, filledMinima, totalUsdt, avgPrice, worstPrice, slippagePct;
-        public boolean partial; public String stopReason = "filled";   // filled | leg-cap | book-exhausted | below-min | slippage
+        public boolean partial; public String stopReason = "filled";   // filled | leg-cap | book-exhausted | below-min | below-take-min | slippage
+        /** The first part skipped for being worth under the take minimum ($1), said as the engine says it (AtomiX 0.2.50). */
+        public String smallTake;
         Plan(boolean sell) { this.sell = sell; }
     }
 
@@ -183,6 +185,8 @@ public final class DoorPlan {
             Leg leg = new Leg(maker, price, minimaStr, usdtStr);
             if (leg.minimaD <= EPS || leg.usdtD <= EPS) continue;
             if (mn > 0 && leg.minimaD < mn - EPS) { skippedForMin = true; continue; }
+            String small = smallTake(usdtStr);   // never plan a part the engine refuses to start (take minimum, $1)
+            if (small != null) { if (plan.smallTake == null) plan.smallTake = small; continue; }
             if (!Double.isFinite(plan.filledMinima + leg.minimaD) || !Double.isFinite(plan.totalUsdt + leg.usdtD)) { plan.partial = true; break; }
             if (bestPrice <= 0) bestPrice = price;
             plan.legs.add(leg);
@@ -195,10 +199,30 @@ public final class DoorPlan {
         }
         if (remaining > dust) plan.partial = true;
         if (plan.legs.isEmpty() && skippedForMin && "filled".equals(plan.stopReason)) plan.stopReason = "below-min";
+        if (plan.legs.isEmpty() && plan.smallTake != null && "filled".equals(plan.stopReason)) plan.stopReason = "below-take-min";
         if (plan.partial && "filled".equals(plan.stopReason)) plan.stopReason = "book-exhausted";
         plan.avgPrice = plan.filledMinima > 0 ? plan.totalUsdt / plan.filledMinima : 0;
         return plan;
     }
+    /** AtomiX smallTake (0.2.50): the take minimum said up front — the engine refuses the same swap anyway. Null when the
+     *  swap's USDT leg {@code usdt} is worth at least $1. */
+    public static String smallTake(String usdt) {
+        String why = Order.takeTooSmall(Order.usdWorth(usdt));
+        return why == null ? null : "T" + why.substring(1);
+    }
+    /** AtomiX sweepEmptyMsg: why a plan has no part. */
+    public static String emptyMsg(Plan p) {
+        if ("below-min".equals(p.stopReason)) return "That's below the makers' minimum trade size.";
+        if ("below-take-min".equals(p.stopReason)) return p.smallTake;
+        return "No liquidity available to fill that right now.";
+    }
+    /** AtomiX reviewSweep's partial line: why the rest of the amount is not filled. */
+    public static String partialWhy(Plan p) {
+        if (!p.sell && "slippage".equals(p.stopReason)) return null;   // the caller names its slippage
+        if (p.smallTake != null) return "the rest would be a part worth under $" + Order.usdText(Order.TAKE_MIN_USD) + ", the smallest swap.";
+        return "the rest isn't available in the book right now.";
+    }
+
     public static double sweepDepthMinima(Map<String, Order> book, boolean sell, String myPublicId) {
         return buildSweepPlan(book, sell, "1000000000", sell ? 0 : BUY_SLIPPAGE, myPublicId).filledMinima;
     }
@@ -237,7 +261,7 @@ public final class DoorPlan {
                 p = buildSweepPlan(book, false, less, BUY_SLIPPAGE, myPublicId);
             }
         }
-        if (p.legs.isEmpty()) { r.err = "below-min".equals(p.stopReason) ? "Below the makers’ minimum trade size." : "No liquidity to fill that right now."; return r; }
+        if (p.legs.isEmpty()) { r.err = "below-min".equals(p.stopReason) ? "Below the makers’ minimum trade size." : "below-take-min".equals(p.stopReason) ? p.smallTake : "No liquidity to fill that right now."; return r; }
         r.plan = p;
         return r;
     }

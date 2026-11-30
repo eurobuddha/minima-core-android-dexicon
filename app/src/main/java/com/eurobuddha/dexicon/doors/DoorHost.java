@@ -87,8 +87,7 @@ public final class DoorHost {
     public interface Progress { void stage(String s); void done(String message, boolean error); }
 
     public static final TradingContext[] MARKETS = {TradingContext.MXUSDT, TradingContext.MINIMA};
-    private static final long REREGISTER_MS = 30_000, LEG_WATCHDOG_MS = 4 * 60_000, CONFIRM_EVERY_MS = 5_000;
-    private static final int CONFIRM_TRIES = 24;
+    private static final long REREGISTER_MS = 30_000, LEG_WATCHDOG_MS = 4 * 60_000;
 
     private final Context app;
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -116,8 +115,21 @@ public final class DoorHost {
     private boolean incomingLoaded;
     private int orderMisses, otcMisses, polls;
     private long lastReassertMs;
-    /** AtomiX MainActivity.REPUBLISH_INTERVAL_MS: keep a published order / OTC offer live + fresh. */
-    public static final long REPUBLISH_INTERVAL_MS = 30 * 60_000;
+    /** AtomiX MainActivity.REPUBLISH_INTERVAL_MS (0.2.51): keep a published order live — re-publish once the signed promise
+     *  {@link Order#KEEPALIVE_SECS} less {@link Order#REPUBLISH_EARLY_SECS} has passed since the last CONFIRMED publish (600 s
+     *  against ka 900), so a live maker never ages out of a taker's 24-block window (SwapOrderBook.liveAt). */
+    public static final long REPUBLISH_INTERVAL_MS = (Order.KEEPALIVE_SECS - Order.REPUBLISH_EARLY_SECS) * 1000L;
+    /** AtomiX OTC_REPUBLISH_INTERVAL_MS: the OTC availability board has no keep-alive promise and is read 1 h deep — 30 min. */
+    public static final long OTC_REPUBLISH_INTERVAL_MS = 30 * 60_000;
+    /** AtomiX publishedNote (0.2.54): the cadence the order really re-publishes at, not the 15-min promise it signs. */
+    static String publishedNote() { return "✓ Order published — auto-refreshes every " + (REPUBLISH_INTERVAL_MS / 60_000) + " min"; }
+    /** AtomiX floorStatus (0.2.50): what the $5 make floor left out is said, never dropped silently; an order the floor
+     *  emptied went out as the no-liquidity tombstone, and the maker is told nothing is published. */
+    static String floorStatus(Order o, String status) {
+        if (o.floorDropped <= 0) return status;
+        if (!o.hasLiquidity()) return Order.floorNote(o.floorDropped, true);
+        return status + "\n" + Order.floorNote(o.floorDropped, false);
+    }
 
     private TradingContext market;
     /** Why this launch stayed in MINIMA mode (owner Q1, 4 Nov 2026), or null. Shown as a banner on ①. */
@@ -343,6 +355,7 @@ public final class DoorHost {
             try { engine.setMyOrder(new Order()); } catch (Exception ignored) {}   // disarm now
             restoreMarket(prefs, target.key);
             for (TradingContext m : MARKETS) books.put(m, Collections.emptyMap());
+            bookReadAt = 0;   // the take-time guard reads the arriving market's book fresh
             otcScanner = null; otcScannerMarket = null; orderMisses = 0; otcMisses = 0;
             launchNote = null;
             dropIncoming(current);
@@ -747,7 +760,8 @@ public final class DoorHost {
 
     private double usdtAvail() { try { return Double.parseDouble(prefs.getString("usdt_avail", "0")); } catch (Exception e) { return 0; } }
 
-    /** SwapService.maybeAutoRepublish: keep the published order live and its size current (~30 min, fresh sendable),
+    /** SwapService.maybeAutoRepublish: keep the published order live and its size current (REPUBLISH_INTERVAL_MS, inside the
+     *  signed Order.KEEPALIVE_SECS promise; fresh sendable),
      *  or NOW when the pegged price moved past the threshold / the feed just recovered. Runs off {@code last_publish_ok}
      *  (stamped ONLY on a confirmed publish), so a failed attempt retries on the next pass. */
     private void maybeAutoRepublish() {
@@ -854,10 +868,10 @@ public final class DoorHost {
                 prefs.edit().putLong("last_publish_ok", System.currentTimeMillis()).putBoolean("auto_publish", true).apply();
                 if (peg == PriceOracle.PEG_APPLIED || wide) PriceOracle.commitPeg(prefs, pegMid, wide);
                 engine.setMyOrder(armable(o));
-                st.say(!o.hasLiquidity() ? "✓ Order withdrawn — removed from the book" : wide
+                st.say(floorStatus(o, !o.hasLiquidity() ? "✓ Order withdrawn — removed from the book" : wide
                         ? "✓ Order live — pegged to " + PriceOracle.source() + " (feed stale — defensive spread; auto-tightens when it recovers)"
                         : peg == PriceOracle.PEG_APPLIED ? "✓ Order live — pegged to " + PriceOracle.source() + ", auto-reprices"
-                        : "✓ Order published — auto-refreshes every 30 min");
+                        : publishedNote()));
                 changed();
                 h.postDelayed(() -> scanBooks(DoorHost.this::changed), 2000);
             }
@@ -892,7 +906,7 @@ public final class DoorHost {
                 if (peg == PriceOracle.PEG_APPLIED || wide) PriceOracle.commitPeg(prefs, pegMid, wide);
                 engine.setMyOrder(live ? armable(o) : new Order());
                 if (!live) withdrawalLanded(m0);
-                st.say(live ? "✓ Order updated" : "✓ Order withdrawn — removed from the book");
+                st.say(floorStatus(o, live ? "✓ Order updated" : "✓ Order withdrawn — removed from the book"));
                 changed();
                 h.postDelayed(() -> scanBooks(DoorHost.this::changed), 2000);
             }
@@ -1000,12 +1014,12 @@ public final class DoorHost {
     public static String plain(double v) { return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString(); }
     public static String sig(double v) { return Double.isFinite(v) ? new BigDecimal(v, new java.math.MathContext(10)).stripTrailingZeros().toPlainString() : ""; }
 
-    /** SwapService.maybeRepublishOtc: the OTC offer ages off the board (~1 h) exactly like the order. */
+    /** SwapService.maybeRepublishOtc: the OTC offer ages off the board (~1 h); its cadence stays 30 min (no keep-alive promise). */
     private void maybeRepublishOtc() {
         if (switching || IdentityWatch.halted() || gated() || !makerReady()) return;
         if (!prefs.getBoolean("otc_auto", false)) return;
         long okStamp = prefs.getLong("otc_last_publish_ok", 0);
-        long interval = otcMisses >= 2 ? 60 * 60_000 : REPUBLISH_INTERVAL_MS;
+        long interval = otcMisses >= 2 ? 60 * 60_000 : OTC_REPUBLISH_INTERVAL_MS;
         if (System.currentTimeMillis() - okStamp < interval) return;
         if (!PublishGate.tryAcquire(PublishGate.OTC)) return;
         final long gen = PublishGate.gen();
@@ -1125,9 +1139,11 @@ public final class DoorHost {
 
     private void checkPresence(long coinTs, String stampKey, boolean isOrder) {
         long now = System.currentTimeMillis(), stamp = prefs.getLong(stampKey, 0);
-        if (stamp == 0 || now - stamp >= REPUBLISH_INTERVAL_MS) return;   // republish already due
+        long interval = isOrder ? REPUBLISH_INTERVAL_MS : OTC_REPUBLISH_INTERVAL_MS;
+        if (stamp == 0 || now - stamp >= interval) return;   // republish already due
         if (now - stamp < 5 * 60_000) return;   // a just-confirmed publish takes ~1 block to appear
-        boolean present = coinTs > 0 && now - coinTs < REPUBLISH_INTERVAL_MS + 10 * 60_000;
+        // (an order of mine aged past its keep-alive window is not in the scanned book at all: coinTs 0, a miss)
+        boolean present = coinTs > 0 && now - coinTs < interval + 10 * 60_000;
         if (present) { if (isOrder) orderMisses = 0; else otcMisses = 0; return; }
         int misses = isOrder ? ++orderMisses : ++otcMisses;
         prefs.edit().putLong(stampKey, 0).apply();   // force a republish on the next pass
@@ -1143,7 +1159,9 @@ public final class DoorHost {
         if (scanning || busy || !ready()) { if (done != null) done.run(); return; }
         scanning = true;
         final TradingContext m = market;
-        SwapOrderBook.scan(node, ls(), book -> { if (m == market) books.put(m, new LinkedHashMap<>(book)); scanning = false; if (done != null) done.run(); },
+        SwapOrderBook.scan(node, ls(), book -> {
+                    if (m == market) { books.put(m, new LinkedHashMap<>(book)); bookReadAt = android.os.SystemClock.elapsedRealtime(); }
+                    scanning = false; if (done != null) done.run(); },
                 err -> { scanning = false; if (done != null) done.run(); });
     }
 
@@ -1213,15 +1231,21 @@ public final class DoorHost {
     public JSONObject forward(String hash) { return DoorForwards.get(prefs, hash); }
     public void retryForward(String hash) { DoorForwards.retry(prefs, hash); changed(); }
 
-    // ------------------------------------------------------------------ the take (AtomiX MainActivity startSweep/fireSweepLeg)
+    // ------------------------------------------------------------------ the take (AtomiX MainActivity startSweep, 0.2.53-0.2.55)
 
     private Runnable watchdog;
+    /** Which take a sweep's late callbacks belong to (AtomiX compares sweepRun): a new take ignores the last one's. */
+    private long takeRun;
 
     /**
-     * Run a door: every leg of {@code plan} against {@code market}, best price first. BUY legs (USDT locks) fire back to
-     * back — EthTx serialises their nonces — and each seals our hashlock to its maker over the market's TAKE channel;
-     * SELL legs (Minima-coin locks) wait for the previous lock to confirm on chain so coin selection cannot collide.
-     * A forward is queued per part when {@code to} is set. Returns an error message, or null when started.
+     * Run a door: every leg of {@code plan} against {@code market}, best price first — AtomiX's sweep executor (0.2.53:
+     * "independent of each other. And settle in parallel"; "best price first and then in parallel. Not the largest.").
+     * SELL: {@link SwapEngine#sellSweep} plans every part's coins up front (disjoint, best price first) and locks every
+     * funded part at once from exactly those coins; a part needing another part's change waits for it; no part stops
+     * another. BUY: {@link com.eurobuddha.atomix.DoorBuySweep} (AtomiX BuySweep) — one part at a time, each started once
+     * the part before it locked AND told its maker; a part whose maker could not be told stops the sweep. Every part
+     * passes the take-time guard ({@link #startLeg}). A forward is queued per part when {@code to} is set. Returns an
+     * error message, or null when started.
      */
     public String take(TradingContext market, DoorPlan.Plan plan, String to, Progress pr) {
         if (switching) return SWITCHING;
@@ -1235,8 +1259,11 @@ public final class DoorHost {
         if (to != null && !to.trim().isEmpty() && (plan.sell ? !DoorForwards.isEthAddr(to) : !DoorForwards.isMxAddr(to))) return "Bad destination address.";
         busy = true;
         select(market);
+        // A SELL sweep still stands the pollers down while it runs (its parts reserve coins the keeper must not merge).
         com.eurobuddha.atomix.MainActivity.SWEEP_ACTIVE = plan.sell;
-        fireLeg(market, plan, to == null ? "" : to.trim(), 0, 0, pr);
+        final long run = ++takeRun;
+        final String dest = to == null ? "" : to.trim();
+        if (plan.sell) sellSweep(run, market, plan, dest, pr); else buySweep(run, market, plan, dest, pr);
         return null;
     }
 
@@ -1248,67 +1275,178 @@ public final class DoorHost {
         if (pr != null) pr.done(msg, error);
     }
 
-    private void arm(Runnable r) { if (watchdog != null) h.removeCallbacks(watchdog); watchdog = r; h.postDelayed(r, LEG_WATCHDOG_MS); }
+    /** (Re)arm the sweep's watchdog: {@code stalled} runs if nothing is reported for {@code ms}. A hung part (a start or a
+     *  notice that never answers) must still release SWEEP_ACTIVE, or every in-flight swap's claim/refund starves. */
+    private void arm(Runnable stalled, long ms) { if (watchdog != null) h.removeCallbacks(watchdog); watchdog = stalled; h.postDelayed(stalled, ms); }
 
-    private void fireLeg(TradingContext market, DoorPlan.Plan plan, String to, int i, int ok, Progress pr) {
-        final int total = plan.legs.size();
-        if (i >= total) { endTake(pr, "AtomiX: " + ok + "/" + total + " part" + (total == 1 ? "" : "s") + (plan.sell ? " locked" : " sent") + " — settlement continues in the background.", false); return; }
-        if (gated()) { endTake(pr, "Stopped at part " + (i + 1) + ": trading is off (one trading app per phone). Nothing more was started.", true); return; }
-        final DoorPlan.Leg leg = plan.legs.get(i);
-        final String coin = DoorPlan.coin(market);
-        if (!SwapOrderBook.makerLive(books.get(market).get(leg.maker.signerPk), DoorPlan.SYM, plan.sell)) {
-            endTake(pr, "Stopped at part " + (i + 1) + ": that maker just withdrawn from the " + coin + " market — refresh and try again.", true); return;
-        }
-        if (pr != null) pr.stage("AtomiX · locking part " + (i + 1) + "/" + total + " (" + coin + " market)…");
-        final boolean[] answered = {false};
-        arm(() -> { if (!answered[0] && busy) endTake(pr, "AtomiX stalled at part " + (i + 1) + " (no response) — stopped. Locked parts continue; unmatched parts refund.", true); });
-        SwapEngine.StartCb cb = new SwapEngine.StartCb() {
-            @Override public void ok(String hash) {
-                if (answered[0]) return;
-                answered[0] = true;
-                if (!to.isEmpty()) DoorForwards.queue(prefs, hash, plan.sell ? "usdt" : "minima", to);
-                changed();
-                if (!plan.sell) {
-                    // Hand the maker our hashlock (sealed to its comms id) so it can find the USDT lock — essential, not cosmetic.
-                    if (leg.maker.commsPublicId != null && !leg.maker.commsPublicId.isEmpty()) {
-                        engine.noteTakeSent(hash, leg.maker.commsPublicId);   // the only sender whose notice we accept
-                        SwapTake.send(node, crypto.get(market), leg.maker.commsPublicId, ids.get(market).publicId(), hash, market, new CommsTransport.SendCb() {
-                            @Override public void onSent(String txpowid) {}
-                            @Override public void onFailed(String message) { Notifier.alert(app, "AtomiX", "USDT locked, but telling the maker failed (" + mx(message) + ") — swap " + hash); }
-                        });
-                    }
-                    if (busy) fireLeg(market, plan, to, i + 1, ok + 1, pr);   // a stalled-then-late leg still notifies its maker, but starts nothing new
-                    return;
-                }
-                if (!busy) return;
-                if (pr != null) pr.stage("AtomiX · part " + (i + 1) + "/" + total + " lock sent — confirming on chain before the next part…");
-                awaitConfirm(hash, 0, pr, i + 1, onChain -> {
-                    if (onChain) fireLeg(market, plan, to, i + 1, ok + 1, pr);
-                    else endTake(pr, "Part " + (i + 1) + "'s lock did not confirm in time; no further parts started. It refunds at its timelock if unmatched.", true);
-                });
-            }
-            @Override public void err(String msg) {
-                if (answered[0]) return;
-                answered[0] = true;
-                if (busy) endTake(pr, "AtomiX stopped at part " + (i + 1) + "/" + total + ": " + mx(msg), true);
-            }
+    /** AtomiX sweepSummary: every part's outcome, best price first — never one part's failure as the sweep's. */
+    static String sweepSummary(List<String> lines, boolean finished, boolean sell) {
+        StringBuilder b = new StringBuilder(finished ? "Sweep finished — " + locked(lines) + " of " + lines.size() + " parts "
+                + (sell ? "locked" : "sent") + "." : "Sweeping — " + locked(lines) + " of " + lines.size() + " parts locked so far…");
+        for (String l : lines) b.append('\n').append(l);
+        return b.toString();
+    }
+    static int locked(List<String> lines) { int n = 0; for (String l : lines) if (l.contains(": locked")) n++; return n; }
+    /** The take ends as an error (an alert, not only a toast) unless every part locked AND, for a buy, told its maker:
+     *  "locked, but its maker could not be told" counts as locked in the summary, as AtomiX counts it, yet its USDT sits
+     *  until the refund. */
+    static boolean anyPartShort(List<String> lines) { for (String l : lines) if (!l.contains(": locked, swap ")) return true; return lines.isEmpty(); }
+
+    /** AtomiX startSellSweep: the engine plans and locks; this host checks each part's maker and reports. Re-armed on EVERY
+     *  report (0.2.54), so the watchdog fires only once the engine has been silent for a whole funds wait plus one start. */
+    private void sellSweep(long run, TradingContext market, DoorPlan.Plan plan, String to, Progress pr) {
+        final List<SwapEngine.SellPart> parts = new ArrayList<>();
+        for (DoorPlan.Leg leg : plan.legs) parts.add(new SwapEngine.SellPart(leg.maker, leg.minima, DoorPlan.SYM, leg.usdt));
+        final List<String> seen = new ArrayList<>();
+        final long quiet = SwapEngine.SENDABLE_WAIT_MS + LEG_WATCHDOG_MS;
+        final Runnable stalled = () -> {
+            if (!busy || takeRun != run) return;
+            endTake(pr, sweepSummary(seen, false, true) + "\nSweep stopped watching (no answer) — parts already locked continue; unmatched ones refund automatically.", true);
         };
-        if (plan.sell) engine.startMinimaToErc20(leg.maker, leg.minima, DoorPlan.SYM, leg.usdt, cb);
-        else engine.startErc20ToMinima(leg.maker, DoorPlan.SYM, leg.usdt, leg.minima, cb);
+        arm(stalled, quiet);
+        engine.sellSweep(parts, new SwapEngine.SellSweepHost() {
+            @Override public void start(int part, SwapEngine.SellPart p, List<String> coins, String coinsTotal, SwapEngine.StartCb cb) {
+                startLeg(market, plan.legs.get(part), true, coins, coinsTotal, forwarding(cb, to, true));   // the stale-maker re-check, per part
+            }
+            @Override public void report(List<String> lines, boolean finished) {
+                if (!busy || takeRun != run) return;
+                seen.clear(); seen.addAll(lines);
+                String status = mx(sweepSummary(lines, finished, true));
+                if (finished) { endTake(pr, status, anyPartShort(lines)); return; }
+                arm(stalled, quiet);
+                changed();
+                if (pr != null) pr.stage(status);
+            }
+        });
     }
 
-    private interface Confirmed { void done(boolean onChain); }
-    /** Poll until MY lock is on chain (coinage 1 spends its inputs, so the next part cannot re-select them). Each
-     *  round re-arms the stall watchdog: a confirm callback that never returns still releases the take. */
-    private void awaitConfirm(String hash, int attempt, Progress pr, int part, Confirmed cb) {
-        final boolean[] back = {false};
-        arm(() -> { if (!back[0] && busy) endTake(pr, "AtomiX stalled confirming part " + part + " — stopped. Locked parts continue; unmatched parts refund.", true); });
-        engine.confirmMyLock(hash, true, onChain -> {
-            if (back[0] || !busy) return;
-            back[0] = true;
-            if (onChain) cb.done(true);
-            else if (attempt >= CONFIRM_TRIES) cb.done(false);
-            else h.postDelayed(() -> awaitConfirm(hash, attempt + 1, pr, part, cb), CONFIRM_EVERY_MS);
+    /** AtomiX startBuySweep: one part at a time, the next only once this one's maker was told (DoorBuySweep = BuySweep). */
+    private void buySweep(long run, TradingContext market, DoorPlan.Plan plan, String to, Progress pr) {
+        final List<String> heads = new ArrayList<>();
+        for (int k = 0; k < plan.legs.size(); k++)
+            heads.add("Part " + (k + 1) + " of " + plan.legs.size() + " (" + plan.legs.get(k).minima + " " + DoorPlan.coin(market) + "): ");
+        final com.eurobuddha.atomix.DoorBuySweep[] sweep = {null};
+        final Runnable stalled = () -> { if (busy && takeRun == run && sweep[0] != null) sweep[0].stalled(); };
+        sweep[0] = new com.eurobuddha.atomix.DoorBuySweep(heads, new com.eurobuddha.atomix.DoorBuySweep.Host() {
+            @Override public void start(int part, com.eurobuddha.atomix.DoorBuySweep.Notice cb) {
+                startLeg(market, plan.legs.get(part), false, null, null, forwarding(cb, to, false));
+            }
+            @Override public void report(List<String> lines, boolean finished) {
+                if (!busy || takeRun != run) return;
+                String status = mx(sweepSummary(lines, finished, false));
+                if (finished) { endTake(pr, status + "\nWatching for counterparties.", anyPartShort(lines)); return; }
+                arm(stalled, LEG_WATCHDOG_MS);   // per step: a start, or a notice, that never answers
+                changed();
+                if (pr != null) pr.stage(status);
+            }
+        });
+        sweep[0].start();
+    }
+
+    /** A part's callback that queues its forward once its lock went out ({@code to} set); a buy part's notice passes through. */
+    private SwapEngine.StartCb forwarding(SwapEngine.StartCb cb, String to, boolean sell) {
+        if (to.isEmpty()) return cb;
+        if (cb instanceof com.eurobuddha.atomix.DoorBuySweep.Notice) {
+            final com.eurobuddha.atomix.DoorBuySweep.Notice n = (com.eurobuddha.atomix.DoorBuySweep.Notice) cb;
+            return new com.eurobuddha.atomix.DoorBuySweep.Notice() {
+                @Override public boolean onPrepared(String hash) { return n.onPrepared(hash); }
+                @Override public void ok(String hash) { DoorForwards.queue(prefs, hash, "minima", to); changed(); n.ok(hash); }
+                @Override public void err(String msg) { n.err(msg); }
+                @Override public void told(String hash) { n.told(hash); }
+                @Override public void untold(String hash, String why) { n.untold(hash, why); }
+            };
+        }
+        return new SwapEngine.StartCb() {
+            @Override public boolean onPrepared(String hash) { return cb.onPrepared(hash); }
+            @Override public void ok(String hash) { DoorForwards.queue(prefs, hash, sell ? "usdt" : "minima", to); changed(); cb.ok(hash); }
+            @Override public void err(String msg) { cb.err(msg); }
+        };
+    }
+
+    // The book a take checks its maker against (AtomiX withFreshBook, 0.2.54): at most one watch tick old.
+    static final long BOOK_FRESH_MS = 90_000;
+    private long bookReadAt;   // elapsedRealtime of the active market's last answered scan; 0 = none since the last switch
+    private final List<java.util.function.Consumer<String>> bookWaiters = new ArrayList<>();
+
+    /** Run {@code then} against a book of {@code m} read at most {@link #BOOK_FRESH_MS} ago — the take-time guard otherwise
+     *  read whatever the last scan left, which for a part started after minutes of waiting missed a withdrawal since.
+     *  Starts waiting together share one scan. {@code failed} gets why when the book cannot be read: nothing is started.
+     *  Scans even while {@link #busy} (a take is running), unlike {@link #scanBooks}. */
+    private void withFreshBook(TradingContext m, Runnable then, java.util.function.Consumer<String> failed) {
+        if (bookReadAt != 0 && android.os.SystemClock.elapsedRealtime() - bookReadAt < BOOK_FRESH_MS) { then.run(); return; }
+        if (!dnode.isEnabled()) { failed.accept("not connected to the node"); return; }
+        bookWaiters.add(why -> { if (why == null) then.run(); else failed.accept(why); });
+        if (bookWaiters.size() > 1) return;
+        SwapOrderBook.scan(node, ls(), book -> {
+            if (m != market) { bookAnswered(SwapOrderBook.MARKET_ERROR); return; }
+            books.put(m, new LinkedHashMap<>(book));
+            bookAnswered(null);
+        }, err -> bookAnswered(err == null ? "no answer" : mx(err)));
+    }
+
+    /** The book scan answered: null = the fresh book is in {@link #books}; otherwise why it could not be read. */
+    private void bookAnswered(String why) {
+        if (why == null) bookReadAt = android.os.SystemClock.elapsedRealtime();
+        List<java.util.function.Consumer<String>> waiting = new ArrayList<>(bookWaiters);
+        bookWaiters.clear();
+        for (java.util.function.Consumer<String> w : waiting) w.accept(why);
+    }
+
+    /**
+     * AtomiX startLeg — the TAKE-TIME GUARD (fund-safety), the chokepoint of every part: never lock against a maker that
+     * has WITHDRAWN (a tombstone empties its levels) or, since 0.2.51, whose newest order has aged past its keep-alive
+     * window at the chain tip read HERE (a maker gone quiet between display and Start: its taker's lock would sit until
+     * the HTLC refund), checked against a book at most one watch tick old (0.2.54). Then the engine: a sell part on exactly
+     * {@code coins} (the sweep's plan), a buy part with its maker told over the TAKE channel (the notice reported to a
+     * {@link com.eurobuddha.atomix.DoorBuySweep.Notice}).
+     */
+    private void startLeg(TradingContext market, DoorPlan.Leg leg, boolean sell, List<String> coins, String coinsTotal, SwapEngine.StartCb cb) {
+        if (gated()) { cb.err("trading is off (one trading app per phone) — nothing was locked"); return; }
+        withFreshBook(market, () -> minima.currentBlock(new MinimaHtlc.BlockCb() {
+            @Override public void ok(int tip) {
+                if (tip <= 0) { cb.err("could not read the chain tip — nothing was locked, try again"); return; }
+                if (!SwapOrderBook.makerLive(books.get(market).get(leg.maker.signerPk), DoorPlan.SYM, sell, tip)) {
+                    cb.err("that market was just withdrawn — refreshing the book, try again in a moment");
+                    return;
+                }
+                startLiveLeg(market, leg, sell, coins, coinsTotal, cb);
+            }
+            @Override public void err(String m) { cb.err("could not read the chain tip — nothing was locked, try again: " + mx(m)); }
+        }), why -> cb.err("could not re-read the order book — nothing was locked, try again: " + why));
+    }
+
+    /** {@link #startLeg} once the maker passed the take-time guard. */
+    private void startLiveLeg(TradingContext market, DoorPlan.Leg leg, boolean sell, List<String> coins, String coinsTotal, SwapEngine.StartCb cb) {
+        if (sell) {
+            if (coins != null) engine.startMinimaToErc20(leg.maker, leg.minima, DoorPlan.SYM, leg.usdt, coins, coinsTotal, cb);
+            else engine.startMinimaToErc20(leg.maker, leg.minima, DoorPlan.SYM, leg.usdt, cb);
+            return;
+        }
+        // give USDT, receive the coin; then hand the maker our sealed hashlock — essential, not cosmetic: without it the
+        // maker never finds the USDT lock. A buy-sweep part also hears whether its maker was told: the sweep goes on only then.
+        final com.eurobuddha.atomix.DoorBuySweep.Notice notice = cb instanceof com.eurobuddha.atomix.DoorBuySweep.Notice ? (com.eurobuddha.atomix.DoorBuySweep.Notice) cb : null;
+        engine.startErc20ToMinima(leg.maker, DoorPlan.SYM, leg.usdt, leg.minima, new SwapEngine.StartCb() {
+            @Override public boolean onPrepared(String hash) { return cb.onPrepared(hash); }
+            @Override public void ok(String hash) {
+                cb.ok(hash);
+                CryptoProvider cp = crypto.get(market);
+                CommsIdentity me = ids.get(market);
+                if (cp == null || me == null || leg.maker.commsPublicId == null || leg.maker.commsPublicId.isEmpty()) {
+                    String why = cp == null || me == null ? "this app's messaging key is not ready" : "no contact id for that maker";
+                    if (notice != null) notice.untold(hash, why);
+                    else Notifier.alert(app, "AtomiX", "USDT locked, but the maker could not be told (" + why + ") — swap " + hash);
+                    return;
+                }
+                engine.noteTakeSent(hash, leg.maker.commsPublicId);   // the only sender whose notice we accept
+                SwapTake.send(node, cp, leg.maker.commsPublicId, me.publicId(), hash, market, new CommsTransport.SendCb() {
+                    @Override public void onSent(String txpowid) { if (notice != null) notice.told(hash); }
+                    @Override public void onFailed(String message) {
+                        if (notice != null) notice.untold(hash, mx(message));
+                        else Notifier.alert(app, "AtomiX", "USDT locked, but telling the maker failed (" + mx(message) + ") — swap " + hash);
+                    }
+                });
+            }
+            @Override public void err(String msg) { cb.err(msg); }
         });
     }
 

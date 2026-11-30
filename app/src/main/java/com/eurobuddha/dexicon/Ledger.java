@@ -311,6 +311,7 @@ public final class Ledger {
         boolean fwdOpen = SwapDb.ST_COMPLETE.equals(st) && (DoorForwards.PENDING.equals(fs) || DoorForwards.FAILED.equals(fs) || DoorForwards.UNCERTAIN.equals(fs));
         boolean running = SwapDb.ST_STARTED.equals(st) || SwapDb.ST_LOCKED.equals(st) || SwapDb.ST_CLAIMING.equals(st);
         boolean complete = SwapDb.ST_COMPLETE.equals(st), refunded = SwapDb.ST_REFUNDED.equals(st), error = SwapDb.ST_ERROR.equals(st);
+        boolean never = DoorStatus.neverLocked(s, events) != null;   // AtomiX 0.2.52: closed as never locked, nothing was sent
         it.id = "swap_" + DoorForwards.norm(s.hash);
         it.sortMs = s.created;
         it.usd = "MxUSD".equals(sell) || "MxUSD".equals(buy);
@@ -321,7 +322,7 @@ public final class Ledger {
         it.title = maker ? "AtomiX · your market filled" : "ERC20_TO_MINIMA".equals(s.direction) ? "AtomiX entry" : "AtomiX exit";
         it.amount = s.sellAmount + " " + sell + " → " + s.buyAmount + " " + buy;
         String pill = DoorForwards.pill(s, fwd);
-        it.chip = running ? "LIVE" : error ? "FAILED" : pill;
+        it.chip = running ? "LIVE" : never ? "NOT LOCKED" : error ? "FAILED" : pill;
         it.chipTone = running || "FORWARDING".equals(pill) ? Tone.LIVE : complete && "DONE".equals(pill) ? Tone.OK : complete ? Tone.WARN : Tone.BAD;
         it.icon = it.live ? "●" : complete ? "✓" : refunded ? "↺" : "!";
         it.tone = it.live ? Tone.LIVE : complete ? Tone.OK : Tone.BAD;
@@ -338,7 +339,8 @@ public final class Ledger {
                 : DoorForwards.PENDING.equals(fs) ? "forwarding" : DoorForwards.FAILED.equals(fs) ? "the forward failed"
                 : DoorForwards.UNCERTAIN.equals(fs) ? "the forward is unconfirmed" : DoorForwards.SENT.equals(fs) ? "forwarded"
                 : complete ? ("USDT".equals(buy) ? "at your Ethereum address" : "in your wallet")
-                : refunded ? "maker didn't lock · " + sell + " back" + (refundAt > 0 ? " " + hm(refundAt, tz) : "") : error ? "failed" : st;
+                : refunded ? "maker didn't lock · " + sell + " back" + (refundAt > 0 ? " " + hm(refundAt, tz) : "")
+                : never ? "not locked · nothing of your " + s.sellAmount + " " + sell + " was sent" : error ? "failed" : st;
         boolean cancelled = false;
         if (events != null) for (SwapDb.Event e : events) if (SwapDb.EV_LOCK_CANCELLED.equals(e.event)) cancelled = true;
         if (maker && cancelled && !complete) outcome = "your lock never mined · cancelled, " + sell + " never left";
@@ -372,7 +374,7 @@ public final class Ledger {
                     + "). Check this node’s wallet history before you retry — it may already have gone.");
             else it.step(Mark.WAIT, "", "Forwarding " + buy + " to the address you named" + (fwd.optString("err").isEmpty() ? "…" : " (retrying: " + fwd.optString("err") + ")"));
         }
-        if (error) it.step(Mark.WARN, hms(s.updated, tz), "Failed — see the recorded transactions; the counterparty took the leg you paid or refunded theirs.");
+        if (error && !never) it.step(Mark.WARN, hms(s.updated, tz), "Failed — see the recorded transactions; the counterparty took the leg you paid or refunded theirs.");
 
         proofs(it, s, events, sell, makerId, ethAddress, refunded, fwd, false);
         return it;
@@ -444,6 +446,9 @@ public final class Ledger {
             it.icon = "↺"; it.tone = Tone.DIM; it.title = "Refunded"; it.amount = s.sellAmount + " " + sell;
             it.sub = door + (maker ? " · the taker never claimed" : " · the maker didn't lock");
             it.fact("Nothing traded", "your " + s.sellAmount + " " + sell + " came back");
+        } else if ("NOT LOCKED".equals(it.chip)) {   // AtomiX 0.2.52: closed as never locked ({@link #swap} set the chip)
+            it.icon = "!"; it.tone = Tone.DIM; it.title = "Not locked"; it.amount = s.sellAmount + " " + sell; it.sub = door;
+            it.fact("Nothing traded", "nothing of your " + s.sellAmount + " " + sell + " was sent");
         } else if (SwapDb.ST_ERROR.equals(st)) {
             it.icon = "!"; it.tone = Tone.BAD; it.title = "Swap failed"; it.sub = door;
         } else {

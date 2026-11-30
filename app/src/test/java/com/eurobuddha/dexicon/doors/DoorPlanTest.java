@@ -44,7 +44,7 @@ public class DoorPlanTest {
 
     @Test public void exitQuotesEachRouteInItsOwnCoin() {
         assertEquals(4.95, DoorPlan.route(mxusd, TradingContext.MXUSDT, true, "5", null).plan.totalUsdt, 1e-9);
-        assertEquals(0.095, DoorPlan.route(minima, TradingContext.MINIMA, true, "5", null).plan.totalUsdt, 1e-9);
+        assertEquals(1.9, DoorPlan.route(minima, TradingContext.MINIMA, true, "100", null).plan.totalUsdt, 1e-9);   // 0.2.50: a swap is worth $1 at least (was 5 MINIMA = $0.095)
     }
 
     @Test public void noAmountGivesBestPriceOnly() {
@@ -69,5 +69,22 @@ public class DoorPlanTest {
         assertEquals("1.010001", DoorPlan.computeUsdt("1.000001", 1.01));
         assertEquals("0.333333", DoorPlan.legMinima(0.3333339));
         assertFalse(DoorPlan.positiveSwapAmount("1 amount:9"));
+    }
+
+    /** AtomiX 0.2.50: the sweep never plans a part worth under $1 (the engine refuses to start one) and says why. */
+    @Test public void noPartUnderTheOneDollarTakeMinimum() {
+        DoorPlan.Plan tiny = DoorPlan.buildSweepPlan(mxusd, true, "0.5", 0, null);
+        assertTrue(tiny.legs.isEmpty());
+        assertEquals("below-take-min", tiny.stopReason);
+        assertEquals("The smallest swap is $1; this one is worth $0.495.", DoorPlan.emptyMsg(tiny));
+        assertEquals("The smallest swap is $1; this one is worth $0.495.", DoorPlan.route(mxusd, TradingContext.MXUSDT, true, "0.5", null).err);
+        assertNull(DoorPlan.smallTake("1"));
+        assertEquals("The smallest swap is $1; this one is worth $0.999999.", DoorPlan.smallTake("0.9999999"));
+        // a dust part at the tail is skipped and named as the reason the rest is not filled
+        Map<String, Order> two = book(mk("0xa1", 0.99, 1.01, 10), mk("0xa2", 0.98, 1.02, 0.5));
+        DoorPlan.Plan p = DoorPlan.buildSweepPlan(two, true, "10.5", 0, null);
+        assertEquals(1, p.legs.size());
+        assertTrue(p.partial);
+        assertEquals("the rest would be a part worth under $1, the smallest swap.", DoorPlan.partialWhy(p));
     }
 }

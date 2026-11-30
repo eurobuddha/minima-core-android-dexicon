@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/test/java/com/eurobuddha/atomix/swap/Htlc13Test.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/test/java/com/eurobuddha/atomix/swap/Htlc13Test.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -40,7 +40,7 @@ public class Htlc13Test {
             String c = inv.getArgument(0); NodeApi.Cb cb = inv.getArgument(1); commands.add(c);
             if (c.startsWith("coins ")) { cb.onResult(coinsReply); return null; }
             JSONObject r = new JSONObject().put("status", true).put("response", new JSONObject()
-                    .put("txpowid", "0xT").put("miniaddress", "MxME").put("publickey", "0x0B")
+                    .put("txpowid", "0xT").put("miniaddress", c.equals("getaddress") ? "MxG0FRESHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" : "MxME").put("publickey", "0x0B")
                     .put("valid", new JSONObject().put("basic", true).put("mmrproofs", true).put("scripts", 1))
                     .put("validamounts", true).put("allsignaturesvalid", true).put("validtransaction", true));
             cb.onResult(r); return null;

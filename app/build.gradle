@@ -77,8 +77,11 @@ android {
         // 0.3.79: a node re-registration waits for every pending reply (review 23 Nov): NodeTransportService's
         // __register__ destroyed the SDK with replies still pending, so a write in flight lost its outcome; it now
         // runs once no request is pending (each ends by its reply or the SDK's own expiry).
-        versionCode 380
-        versionName "0.3.80"
+        // 0.3.81: AtomiX 0.2.55 vendored (9d6f070f75c1a783917c4114b8bdb5a516476c95) + its host rules in DoorHost: $5 make /
+        // $1 take, stale makers via `ka`, independent parallel sell-sweep parts on pinned coins, a buy sweep that stops
+        // when a maker was not told, never-locked rows, gas / faucet start checks, the 10-min order re-publish.
+        versionCode 381
+        versionName "0.3.81"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.35 app/src/test/java/com/eurobuddha/atomix/swap/OrderPublicationContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/test/java/com/eurobuddha/atomix/swap/OrderPublicationContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import com.eurobuddha.atomix.TradingContext;
@@ -26,7 +26,7 @@ public class OrderPublicationContextTest {
     }
     private static JSONObject coin(long timestamp, boolean live) throws Exception {
         Order o = local(); o.ts = timestamp; o.pairs.get("USDT").enable = live;
-        return new JSONObject().put("coinid", "fixture-" + timestamp).put("state", new JSONObject()
+        return new JSONObject().put("coinid", "fixture-" + timestamp).put("created", "1000").put("state", new JSONObject()
             .put("99", Hex.to(o.toJson().toString().getBytes(StandardCharsets.UTF_8)))
             .put("1", "0x" + "12".repeat(32)).put("2", "0x" + "34".repeat(64)));
     }
@@ -45,14 +45,18 @@ public class OrderPublicationContextTest {
         Map<String, Order> book; String error; int deliveries;
         Scan(TradingContext market) { TradingContext.setActive(market, null); SwapOrderBook.scan(node, sodium, b -> { book = b; deliveries++; }, e -> error = e); }
         void registered(boolean ok) { if (ok) callbacks.get(0).onResult(new JSONObject()); else callbacks.get(0).onError("notification unavailable"); }
-        void received(JSONObject... coins) throws Exception { callbacks.get(1).onResult(new JSONObject().put("response", new JSONArray(Arrays.asList(coins)))); }
+        void received(JSONObject... coins) throws Exception {
+            callbacks.get(1).onResult(new JSONObject().put("response", new JSONArray(Arrays.asList(coins))));
+            // 0.2.51: the chain tip is read after the coins (absent when the coins reply was already refused)
+            if (callbacks.size() > 2) callbacks.get(2).onResult(new JSONObject().put("response", new JSONObject().put("block", "1000")));
+        }
         void rejected() { assertEquals(SwapOrderBook.MARKET_ERROR, error); assertNull(book); assertEquals(0, deliveries); }
     }
     @Test public void bothBoardsKeepTheCapturedMarketAndSignedWire() throws Exception {
         for (TradingContext market : TradingContext.values()) for (boolean notified : new boolean[]{true, false}) {
             Scan s = new Scan(market); s.registered(notified); s.received(coin(1, true));
             assertEquals(Arrays.asList("coinnotify action:add address:" + market.orderBookAddr,
-                "coins order:desc depth:" + SwapOrderBook.SCAN_DEPTH + " address:" + market.orderBookAddr), s.commands);
+                "coins order:desc depth:" + SwapOrderBook.SCAN_DEPTH + " address:" + market.orderBookAddr, "block"), s.commands);
             assertEquals(1, s.deliveries); assertNull(s.error); Order order = s.book.values().iterator().next(); assertSame(market, order.market());
             JSONObject wire = order.toJson(); Set<String> keys = new HashSet<>(); wire.keys().forEachRemaining(keys::add);
             assertEquals(new HashSet<>(Arrays.asList("mpk", "eth", "cid", "ts", "bal", "pairs")), keys);
