@@ -345,7 +345,9 @@ public final class Ledger {
         if (events != null) for (SwapDb.Event e : events) if (SwapDb.EV_LOCK_CANCELLED.equals(e.event)) cancelled = true;
         if (maker && cancelled && !complete) outcome = "your lock never mined · cancelled, " + sell + " never left";
         else if (maker) outcome = complete ? ("USDT".equals(buy) ? "paid · USDT at your Ethereum address" : "paid · in your wallet")
-                : SwapDb.ST_CLAIMING.equals(st) ? "claiming your payment" : running ? "you locked · waiting for the taker to claim"
+                : SwapDb.ST_CLAIMING.equals(st) ? "claiming your payment"
+                : com.eurobuddha.atomix.swap.SwapEngine.unansweredNote(s, events) != null ? "not answered yet"   // AtomiX 0.2.56: never "locked"
+                : running ? "you locked · waiting for the taker to claim"
                 : refunded ? "the taker never claimed · " + sell + " back" : error ? "failed" : st;
         it.sub = dayTime(s.created, tz) + " · " + outcome;
 
@@ -389,17 +391,22 @@ public final class Ledger {
             else if (SwapDb.EV_DECLINED.equals(e.event)) { declinedAt = e.date; declined = e.note; }
         }
         boolean usdtIn = "USDT".equals(buy);
+        // AtomiX 0.2.56: my USDT counter-leg that never read back as sent says why (the newest reason), never "locked"
+        String unanswered = com.eurobuddha.atomix.swap.SwapEngine.unansweredNote(s, events);
+        long unansweredAt = 0;
+        if (unanswered != null) for (SwapDb.Event e : events) if (SwapDb.EV_DECLINED.equals(e.event) && unanswered.equals(e.note)) { unansweredAt = e.date; break; }
         it.step(Mark.OK, hms(s.created, tz), "A taker bought " + s.sellAmount + " " + sell + " from your market for " + s.buyAmount + " " + buy);
+        if (unanswered != null) it.step(Mark.WARN, hms(unansweredAt, tz), com.eurobuddha.dexicon.doors.DoorHost.mx(unanswered));
         // a decline a later, successful lock superseded is history, not the state (events persist across retries)
-        if (declined != null && (lockedAt == 0 || declinedAt > lockedAt)) it.step(Mark.WARN, hms(declinedAt, tz), "Not locked: " + com.eurobuddha.dexicon.doors.DoorHost.mx(declined));
+        else if (declined != null && (lockedAt == 0 || declinedAt > lockedAt)) it.step(Mark.WARN, hms(declinedAt, tz), "Not locked: " + com.eurobuddha.dexicon.doors.DoorHost.mx(declined));
         // "You locked" only once the lock was SENT: the row is saved LOCKED before the broadcast (record-before-broadcast)
         if (lockedAt > 0) it.step(Mark.OK, hms(lockedAt, tz), "You locked " + s.sellAmount + " " + sell);
-        else if (!SwapDb.ST_STARTED.equals(st) && !SwapDb.ST_REFUNDED.equals(st) && !SwapDb.ST_ERROR.equals(st)) it.step(Mark.WAIT, "", "Locking your " + s.sellAmount + " " + sell + "…");
+        else if (unanswered == null && !SwapDb.ST_STARTED.equals(st) && !SwapDb.ST_REFUNDED.equals(st) && !SwapDb.ST_ERROR.equals(st)) it.step(Mark.WAIT, "", "Locking your " + s.sellAmount + " " + sell + "…");
         if (events != null) for (SwapDb.Event e : events) if (SwapDb.EV_LOCK_REPRICED.equals(e.event))
             it.step(Mark.NOTE, hms(e.date, tz), "Ethereum fees rose — your lock was re-sent at today's fee (same lock, same nonce)");
         if (events != null) for (SwapDb.Event e : events) if (SwapDb.EV_LOCK_CANCELLED.equals(e.event))
             it.step(Mark.WARN, hms(e.date, tz), "Your lock never mined before its deadline, so it was cancelled — your " + s.sellAmount + " " + sell + " never left your wallet");
-        if (SwapDb.ST_STARTED.equals(st) || SwapDb.ST_LOCKED.equals(st))
+        if (unanswered == null && (SwapDb.ST_STARTED.equals(st) || SwapDb.ST_LOCKED.equals(st)))
             it.step(Mark.WAIT, "", "Waiting for the taker to claim — that reveals the secret that pays you. If they never do, your " + sell + " comes back after the timelock.");
         if (SwapDb.ST_CLAIMING.equals(st)) it.step(Mark.WAIT, "", (usdtIn ? "Withdrawing your " : "Claiming your ") + s.buyAmount + " " + buy + " now");
         if (SwapDb.ST_COMPLETE.equals(st)) {

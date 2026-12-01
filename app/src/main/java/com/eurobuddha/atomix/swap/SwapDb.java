@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/SwapDb.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapDb.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.ContentValues;
@@ -47,6 +47,10 @@ public final class SwapDb {
     public static final String EV_TIMEOUT      = "MAKER_TIMEOUT";  // taker: the maker's respond-by deadline passed
     public static final String EV_REFUND_SENT  = "REFUND_SENT";    // taker: my ETH refund broadcast (note = tx hash)
     // Handover liveness (0.1.90):
+    /** 0.2.56 (atomix-mds 0.1.83, same string): a responder's USDT counter-leg broadcast got no clear answer — it MAY be
+     *  on chain (note = the tx hash the journal names). The row stays (it dedups a second lock); the journal re-sends the
+     *  same signed bytes and the contract read decides. */
+    public static final String EV_CPTRY = "CPTXN_TRY";
     public static final String EV_NEVER_LOCKED = "ETH_NEVER_LOCKED";   // ETH-first initiator: two endpoints showed no contract past the timelock (note = evidence)
     public static final String EV_REFUND_TRIED = "MINIMA_REFUND_TRIED"; // my Minima lock: a refund sweep completed past myTimelock + margin (note = "minima block N")
     public static final String EV_LOCK_SPENT = "MINIMA_LOCK_SPENT";     // my recorded Minima lock coin read as spent on two passes ≥6 blocks apart (note = evidence)

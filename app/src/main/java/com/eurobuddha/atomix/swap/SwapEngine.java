@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -271,10 +271,15 @@ public final class SwapEngine {
         final String hash;
         final com.eurobuddha.atomix.TradingContext market;
         final long generation;
+        final int block;
         final EthNet network = net;
         final EthRpc connection = rpc;
-        CounterLeg(EthHtlc.Contract contract, com.eurobuddha.atomix.TradingContext market, long generation) {
-            this.contract = contract; hash = contract.hashlock; this.market = market; this.generation = generation;
+        // 0.2.57: whether the taker announced this take, read ONCE when the attempt starts. A later poll removes the hash
+        // from `incoming` as soon as the row exists, and re-reading it at signing time aborted an honoured lock for good.
+        final boolean announced;
+        CounterLeg(EthHtlc.Contract contract, com.eurobuddha.atomix.TradingContext market, long generation, int block) {
+            this.contract = contract; hash = contract.hashlock; this.market = market; this.generation = generation; this.block = block;
+            announced = hash != null && incoming.contains(MinimaHtlc.normKey(hash));
         }
         boolean owned() { synchronized (CP_LOCKING) { return cpAttempts.get(hash) == this; } }
         boolean current() {
@@ -292,7 +297,7 @@ public final class SwapEngine {
                 OtcDb.Deal deal = otcLpDeal(hash);
                 return deal != null && otcVerifyBuy(contract, deal);
             }
-            return myOrder != null && myOrder.market() == market && acceptTakerBuyMinima(contract);
+            return myOrder != null && myOrder.market() == market && buyAnswerable(contract, block, announced);
         }
         void release() {
             synchronized (CP_LOCKING) {
@@ -582,6 +587,7 @@ public final class SwapEngine {
         if (hash == null || hash.isEmpty() || reason == null) return;
         String k = MinimaHtlc.normKey(hash);
         for (SwapDb.Event e : db.getEvents(k)) if (SwapDb.EV_DECLINED.equals(e.event) && reason.equals(e.note)) return;
+        if (!declineBudget()) return;   // 0.2.56 (atomix-mds 0.1.84 N4): over this poll's budget — recorded on a later poll
         SwapLog.w("buy " + hash + " not locked: " + reason);
         db.logEvent(k, SwapDb.EV_DECLINED, "", "", reason);
         String to = takerOf.get(k); NoticeSink sink = noticeSink;
@@ -590,6 +596,125 @@ public final class SwapEngine {
         noticesSent.put(k, n == null ? 1 : n + 1);
         final com.eurobuddha.atomix.TradingContext market = com.eurobuddha.atomix.TradingContext.active();
         ui.post(() -> { try { sink.send(to, hash, fin ? NOTICE_DECLINED : NOTICE_RETRYING, reason, market); } catch (RuntimeException ignore) { } });
+    }
+
+    // ============================================================ 0.2.56: a sell lock not answered says why
+    // Port of atomix-mds 0.1.83 / 0.1.84 (recordSellDecline, sellDeclineReason, N4). A ladder sell lock addressed to my
+    // key that is not answered records ONE BUY_DECLINED event per hash AND kind (the event's token column: gate / close /
+    // retry / unknown / gaveup; a row with none counts as gate) and tells the host. Reporting only: the dedup gates stay
+    // CPTXN_SENT and the swap row, so a declined lock is still answered the moment it fits. No sealed notice: a sell lock
+    // carries no authenticated taker comms id. Kinds anyone can cause with a dust lock naming my key (gate, close) take a
+    // budget of DECLINE_RECORDS_PER_POLL new records per poll (shared with buy declines) and at most one notification a
+    // minute, the next one counting those held back; a lock already past answering at this engine's first pass is
+    // recorded without a notification. Hashlocks are always printed in full.
+    static final int DECLINE_RECORDS_PER_POLL = 10;
+    static final long DECLINE_NOTIFY_GAP_MS = 60_000;
+    /** htlcvars.js MINIMA_BLOCK_TIME: what a block count is in wall-clock words. */
+    static final long MINIMA_BLOCK_SECS = 50;
+    private int firstTip = 0, declBlock = 0, declN = 0;
+    private static long declNotifyAt = 0;   // static: the Activity and the Service engines share one notification shade
+    private static int declHeld = 0;
+
+    /** A poll's tip: the replaced-order history's clock, and the decline budget's poll. */
+    private synchronized void noteTip(int block) {
+        if (block <= 0) return;
+        if (firstTip == 0) firstTip = block;
+        if (block != declBlock) { declBlock = block; declN = 0; }
+        OrderHistory.noteTip(block);
+    }
+    /** Each poll's tip (package-private for tests). 0.2.56 (atomix-mds 0.1.83): a current order that is not live
+     *  (withdrawn, disabled, emptied by armSafe) or a halt (keys, handover, the host's gate) means stop — every poll,
+     *  so a later re-publish honours nothing from before it. An engine whose order is not loaded yet (null) clears
+     *  nothing on that account. */
+    void onTip(int block) {
+        noteTip(block);
+        Order cur = myOrder;
+        if (halted() || cur != null && !cur.hasLiquidity()) OrderHistory.clear();   // a halt seen by the responder, too
+    }
+    private synchronized boolean declineBudget() { if (declN >= DECLINE_RECORDS_PER_POLL) return false; declN++; return true; }
+
+    /** " Their lock refunds to them at block T (about HH:MM)." — the taker's own refund, in plain words. */
+    static String refundsAt(long timelock, long tip, long nowMs) {
+        if (timelock <= 0) return "";
+        long left = Math.max(0, timelock - tip);
+        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT);
+        return " Their lock refunds to them at block " + timelock + " (about " + hm.format(new java.util.Date(nowMs + left * MINIMA_BLOCK_SECS * 1000)) + ").";
+    }
+
+    void recordSellDecline(String hash, String kind, String reason, boolean quiet) {
+        if (hash == null || hash.isEmpty() || reason == null) return;
+        String k = MinimaHtlc.normKey(hash);
+        for (SwapDb.Event e : db.getEvents(k))
+            if (SwapDb.EV_DECLINED.equals(e.event) && kind.equals(e.token == null || e.token.isEmpty() ? "gate" : e.token)) return;
+        boolean dust = "gate".equals(kind) || "close".equals(kind);
+        if (dust && !declineBudget()) return;   // over this poll's budget: recorded on a later poll
+        SwapLog.w("sell lock " + hash + " not answered: " + reason);
+        db.logEvent(k, SwapDb.EV_DECLINED, kind, "", reason);
+        if (!quiet) { if (dust) notifyDecline(reason, hash); else { String body = reason + " Hashlock: " + hash; ui.post(() -> notifier.notify("Lock not answered", body)); } }
+        ui.post(notifier::onSwapsChanged);
+    }
+    /** At most one "Lock not answered" notification per DECLINE_NOTIFY_GAP_MS; the next one counts those held back. */
+    private void notifyDecline(String reason, String hash) {
+        String body;
+        synchronized (SwapEngine.class) {
+            long now = System.currentTimeMillis();
+            if (declNotifyAt != 0 && now - declNotifyAt < DECLINE_NOTIFY_GAP_MS) { declHeld++; return; }
+            String more = declHeld > 0 ? " (" + declHeld + " more lock" + (declHeld == 1 ? " was" : "s were") + " not answered since the last notice; each is in the swap log.)" : "";
+            declNotifyAt = now; declHeld = 0;
+            body = reason + " Hashlock: " + hash + more;
+        }
+        ui.post(() -> notifier.notify("Lock not answered", body));
+    }
+    static synchronized void resetDeclineNotifyForTest() { declNotifyAt = 0; declHeld = 0; }
+
+    /** A ladder sell lock seen with under CP_BLOCKS_CHECK blocks left. No row: it was never answered (said once, quiet on
+     *  this engine's first pass). A counter-leg row of mine that never read back as sent: the final word, once. */
+    private void declineTooClose(String hash, int timelock, int block) {
+        String why = "this lock refunds at block " + timelock + ", " + (timelock - block) + " blocks after the tip " + block
+                + " — under the " + CP_BLOCKS_CHECK + " blocks this maker needs to answer it safely.";
+        SwapDb.Swap row = db.getSwap(hash);
+        if (row == null) { recordSellDecline(hash, "close", "Not answered: " + why + refundsAt(timelock, block, System.currentTimeMillis()), block == firstTip); return; }
+        if (!"RESPONDER".equals(row.role) || row.myLegIsMinima || !SwapDb.ST_LOCKED.equals(row.status)) return;
+        String tried = null;
+        for (SwapDb.Event e : db.getEvents(hash)) if (SwapDb.EV_CPTRY.equals(e.event)) { tried = e.note; break; }
+        recordSellDecline(hash, "gaveup", "Not answered in time: " + why
+                + (tried == null ? " No further attempt is sent." : " The earlier USDT counter-leg attempt (tx " + tried + ") may still land; if it does, this swap goes on as normal."), false);
+    }
+
+    /** Why a ladder sell lock was not answered, in the maker's terms (reporting only — re-derives, never decides). */
+    String sellDeclineReason(JSONObject coin, String reqTokenAddr, int timelock, int block) {
+        Order order = myOrder;
+        Order.Pair p = order == null ? null : pairFor(order, reqTokenAddr);
+        String label = com.eurobuddha.atomix.TradingContext.active().coinLabel, refunds = refundsAt(timelock, block, System.currentTimeMillis());
+        if (!liveNow(order) || p == null || !p.enable) return "Not answered: this maker has no live order." + refunds;
+        if (PriceOracle.jumpPending() || PriceOracle.pegOutdated())
+            return "Not answered: the " + PriceOracle.source() + " price is outdated or a price jump is pending, so no lock is answered until the market is re-priced." + refunds;
+        BigDecimal give = dec(MinimaHtlc.stateAt(coin, 1)), recv = dec(MinimaHtlc.coinAmount(coin));
+        if (give.signum() <= 0 || recv.signum() <= 0) return "Not answered: this lock's amounts are not valid." + refunds;
+        String g = give.stripTrailingZeros().toPlainString(), r = recv.stripTrailingZeros().toPlainString();
+        if (validPos(p.min) && recv.compareTo(BigDecimal.valueOf(p.min)) < 0)
+            return "Not answered: this lock sells " + r + " " + label + ", below this maker's minimum of " + plain(p.min) + "." + refunds;
+        String grace = " or replaced at most " + Order.HONOUR_GRACE_BLOCKS + " blocks before this lock was created";
+        if (p.bids.isEmpty()) return "Not answered: this lock pays " + g + " USDT for " + r + " " + label + ", above this maker's bid " + plain(p.sell) + "." + refunds;
+        double big = 0;
+        for (Order.Level l : p.bids) if (l.amount > big) big = l.amount;
+        if (recv.compareTo(BigDecimal.valueOf(big)) > 0)
+            return "Not answered: this lock sells " + r + " " + label + ", more than any bid of this maker takes, current (largest " + plain(big) + ")" + grace + "." + refunds;
+        return "Not answered: this lock pays " + g + " USDT for " + r + " " + label + " (" + give.divide(recv, 10, java.math.RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                + " each), above this maker's bids, current (top " + plain(p.bids.get(0).price) + ")" + grace + "." + refunds;
+    }
+    private static String plain(double d) { return validPos(d) ? BigDecimal.valueOf(d).stripTrailingZeros().toPlainString() : "0"; }
+
+    /** A responder USDT counter-leg row of mine that has not read back as sent: the newest reason recorded for it (what
+     *  the swap card shows instead of a plain "locked"), or null. */
+    public static String unansweredNote(SwapDb.Swap s, java.util.List<SwapDb.Event> events) {
+        if (s == null || !"RESPONDER".equals(s.role) || s.myLegIsMinima || !SwapDb.ST_LOCKED.equals(s.status) || events == null) return null;
+        String note = null;
+        for (SwapDb.Event e : events) {   // newest first
+            if (SwapDb.EV_CPSENT.equals(e.event)) return null;
+            if (note == null && SwapDb.EV_DECLINED.equals(e.event) && e.note != null && !e.note.isEmpty()) note = e.note;
+        }
+        return note;
     }
 
     /** Taker: remember which maker comms id I told about this lock — the only sender whose notice I accept. */
@@ -1628,6 +1753,7 @@ public final class SwapEngine {
         minima.currentBlock(new MinimaHtlc.BlockCb() {
             @Override public void ok(int block) {
                 lastMinimaBlock = block;
+                onTip(block);
                 runMinimaChecks(block);
                 keepWallet();
                 noteTimeouts(block);
@@ -2045,8 +2171,14 @@ public final class SwapEngine {
         if (io.isShutdown() || halted()) return;   // stopped host/key mismatch: no new liability
         if (!minima.activeToken().equalsIgnoreCase(coin.optString("tokenid", "0x00"))) return;
         if (db.haveSentCounterParty(hash)) return;
-        if (timelock - block < CP_BLOCKS_CHECK) return;                    // first leg too close to expiry
-        if ("TRUE".equals(MinimaHtlc.stateAt(coin, 7))) {
+        noteTip(block);
+        final boolean otcLock = "TRUE".equals(MinimaHtlc.stateAt(coin, 7));
+        if (timelock - block < CP_BLOCKS_CHECK) {                          // first leg too close to expiry
+            // 0.2.56 (atomix-mds 0.1.83/0.1.84): a ladder lock not answered says why, once (an OTC lock stays quiet)
+            if (!otcLock) declineTooClose(hash, timelock, block);
+            return;
+        }
+        if (otcLock) {
             // OTC: respond ONLY if I'm the LP of an AGREED deal whose on-chain lock EXACTLY matches (otcVerifySell
             // is the fund-safety boundary), replacing the ladder acceptance gate.
             OtcDb.Deal d = otcLpDeal(hash);
@@ -2056,7 +2188,12 @@ public final class SwapEngine {
             // begun answering has a row (recorded before the counter-leg broadcast) and is left to lockEthCounterLeg as before.
             final String tooSmall = db.getSwap(hash) == null ? Order.takeTooSmall(Order.usdWorth(MinimaHtlc.stateAt(coin, 1))) : null;
             if (tooSmall != null) { recordDecline(hash, "Maker declined: " + tooSmall, true); return; }
-            if (!acceptTakerSellMinima(coin, reqTokenAddr)) return;   // must match my published order
+            // must match my published order — or (0.2.56) one of my orders replaced just before this lock was made
+            if (!sellAnswerable(coin, reqTokenAddr, hash)) {
+                // a lock already begun (its row is written before the broadcast) is never declined: its answer is in flight
+                if (db.getSwap(hash) == null) recordSellDecline(hash, "gate", sellDeclineReason(coin, reqTokenAddr, timelock, block), false);
+                return;
+            }
         }
         final JSONObject operationCoin;
         try { operationCoin = new JSONObject(coin.toString()); }
@@ -2171,13 +2308,14 @@ public final class SwapEngine {
                 OtcDb.Deal deal = otcLpDeal(hash);
                 return deal != null && otcVerifySell(coin, deal, reqTokenAddr);
             }
-            return myOrder != null && myOrder.market() == market && acceptTakerSellMinima(coin, reqTokenAddr);
+            return myOrder != null && myOrder.market() == market && sellAnswerable(coin, reqTokenAddr, hash);
         };
     }
 
     private void lockEthCounterLeg(JSONObject coin, String hash, String reqTokenAddr,
                                    com.eurobuddha.atomix.TradingContext market,
                                    java.util.function.BooleanSupplier authorized) {
+        boolean wroteNewRow = false;
         try {
             EthTx.requireAuthorized(authorized);
             EthNet.Token token = net.tokenByAddress(reqTokenAddr);
@@ -2215,6 +2353,7 @@ public final class SwapEngine {
             s.myTimelock = timelock; s.myLegIsMinima = false; s.contractId = EthHtlc.contractId(hash);
             s.status = SwapDb.ST_LOCKED;
             db.upsertSwap(s);
+            wroteNewRow = existing == null;
             ui.post(notifier::onSwapsChanged);
             String txhash = eth.newContract(myMinimaPk, receiverEth, hash,
                     BigInteger.valueOf(timelock), token.address, sellRaw, reqRaw, false);
@@ -2222,8 +2361,35 @@ public final class SwapEngine {
             inflight.remove("cpEth:" + hash);
             ui.post(() -> notifier.notify("Locked your " + token.symbol, "Waiting for the counterparty to reveal the secret"));
         } catch (Exception e) {
-            inflight.remove("cpEth:" + hash);
+            // 0.2.57: settle the row first; only then may another attempt start (the marker is released whatever happens)
+            try { counterLegFailed(hash, e, wroteNewRow); } finally { inflight.remove("cpEth:" + hash); }
         }
+    }
+
+    /** 0.2.56 (port of atomix-mds 0.1.83 counterLegFailed; live 30 Nov 2026: a counter-leg failed, its row stayed LOCKED
+     *  with no CPTXN_SENT and nothing said why). The durable signed-attempt journal (EthereumTransactions) already keeps
+     *  every attempt's bytes before it is broadcast and re-sends exactly those, so a retry never pays twice; this says
+     *  what happened, once per kind. An unknown outcome (Uncertain: it MAY be on chain) records CPTXN_TRY with the tx
+     *  hash and keeps the row. Anything else sent nothing: a row this very attempt wrote is dropped (no CPTXN_SENT, no
+     *  CPTXN_TRY: nothing of this hashlock was ever sent), so the next poll judges the lock afresh — and is told why
+     *  again if it no longer fits. A superseded attempt (the market, wallet or order changed under it) stays quiet. */
+    private void counterLegFailed(String hash, Exception e, boolean wroteNewRow) {
+        boolean unknown = e instanceof com.eurobuddha.minimaapi.ethereum.EthereumTransactions.Uncertain;
+        boolean superseded = e instanceof IllegalStateException && EthTx.SESSION_CHANGED.equals(e.getMessage());
+        SwapLog.w("USDT counter-leg " + hash + (unknown ? " broadcast outcome unknown: " : superseded ? " superseded: " : " not sent: ") + e.getMessage());
+        if (unknown) {
+            String tx = ((com.eurobuddha.minimaapi.ethereum.EthereumTransactions.Uncertain) e).hash;
+            boolean had = false;
+            for (SwapDb.Event ev : db.getEvents(hash)) if (SwapDb.EV_CPTRY.equals(ev.event) && String.valueOf(tx).equalsIgnoreCase(ev.note)) had = true;
+            if (!had) db.logEvent(hash, SwapDb.EV_CPTRY, "ETH:" + (net == null || net.token("USDT") == null ? "" : net.token("USDT").address), "", tx);
+            recordSellDecline(hash, "unknown", "Not answered yet: the USDT counter-leg got no clear answer from Ethereum (tx " + tx
+                    + "). Its signed transaction is kept and sent again on each poll — never a second one — until the contract is found on chain.", false);
+            return;
+        }
+        if (wroteNewRow && !db.haveSentCounterParty(hash) && !db.hasEvent(hash, SwapDb.EV_CPTRY)) db.deleteSwap(hash);
+        if (superseded) { ui.post(notifier::onSwapsChanged); return; }
+        recordSellDecline(hash, "retry", "Not answered yet: the USDT counter-leg was not sent (" + e.getMessage() + "). Nothing went out; it is tried again on each poll while this lock leaves at least "
+                + CP_BLOCKS_CHECK + " blocks to answer it.", false);
     }
 
     // ---- Ethereum side ([io]; blocking RPC) ----
@@ -2873,6 +3039,7 @@ public final class SwapEngine {
         // I don't know the secret → I'm an ERC20→mxUSDT responder; lock the mxUSDT counter-leg.
         if (io.isShutdown() || halted()) return;   // stopped host/key mismatch: no new liability
         if (db.haveSentCounterParty(hash)) return;
+        noteTip(minimaBlock);
         // HTLC v1.3 (review 7 Nov): a USDT-paid take is answered only with a v1.3 lock, and only for a taker that said it can
         // claim one. The v1.2 script cannot require a 32-byte secret, so a v1.2 counter-leg could be claimed with a secret
         // the Ethereum vault refuses — the maker would lose its Minima side and never collect the USDT.
@@ -2894,7 +3061,8 @@ public final class SwapEngine {
             // Take minimum: a NEW take (no row — returned above) worth under $1 of USDT is declined; my own minimum still applies after.
             final String tooSmall = Order.takeTooSmall(Order.usdWorth(EthWallet.format(c.amount, decimalsOf(c.tokenContract), 18)));
             if (tooSmall != null) { declineNote(hash, tooSmall); return; }
-            if (!acceptTakerBuyMinima(c)) { declineNote(hash, "it didn't fit any level of your ladder (price, level size, or minimum)"); return; }
+            // must fit my order — or (0.2.56) one replaced at most HONOUR_GRACE_BLOCKS before this tip, for an announced take
+            if (!buyAnswerable(c, minimaBlock)) { declineNote(hash, "it didn't fit any level of your ladder (price, level size, or minimum)"); return; }
         }
         // Claim a burst slot AND the cross-engine per-hash marker atomically (under the shared CP_LOCKING monitor):
         // up to CP_LOCK_BURST distinct-hash locks in flight (each gets a DISTINCT coin in lockMinimaCounterLeg),
@@ -2930,7 +3098,7 @@ public final class SwapEngine {
         final CounterLeg attempt;
         synchronized (CP_LOCKING) {
             if (!CP_LOCKING.containsKey(hash) || !cpInFlight.containsKey(hash) || cpAttempts.containsKey(hash)) return;
-            attempt = new CounterLeg(c, market, generation);
+            attempt = new CounterLeg(c, market, generation, minimaBlock);
             cpAttempts.put(hash, attempt);
         }
         if (!attempt.current()) { attempt.release(); return; }
@@ -3047,22 +3215,34 @@ public final class SwapEngine {
      * cross-take decrement (my real balance is the hard limit, enforced at the lock step).
      */
     /* package-private (not private) so unit tests can drive this fund-safety boundary directly. */
-    boolean acceptTakerSellMinima(JSONObject coin, String reqTokenAddr) {
-        Order.Pair p = pairFor(reqTokenAddr);
-        if (p == null || !p.enable) return false;
-        if (PriceOracle.jumpPending() || PriceOracle.pegOutdated()) return false;   // review 7 Nov: my peg may be priced off an outdated MEXC mid
+    boolean acceptTakerSellMinima(JSONObject coin, String reqTokenAddr) { return sellFit(myOrder, coin, reqTokenAddr, null) != null; }
+
+    /** Marks a legacy single-price (scalar-only) fit: there is no level to record a fill against. */
+    private static final Order.Level SCALAR = new Order.Level(0, 0);
+
+    /** 0.2.56 (port of atomix-mds 0.1.83 sellFit): the bid of {@code o} a sell lock fits, {@link #SCALAR} for a legacy
+     *  scalar-only order, null for none. The TIGHTEST fitting bid (lowest price) is chosen, so better-priced capacity
+     *  stays for the locks that need it. {@code replacedHash} given = a replaced order: a bid also needs room for this
+     *  lock beside the fills it already took (each replaced level fills at most once), and a scalar-only order fits nothing. */
+    private Order.Level sellFit(Order o, JSONObject coin, String reqTokenAddr, String replacedHash) {
+        Order.Pair p = pairFor(o, reqTokenAddr);
+        if (p == null || !p.enable) return null;
+        if (PriceOracle.jumpPending() || PriceOracle.pegOutdated()) return null;   // review 7 Nov: my peg may be priced off an outdated MEXC mid
         BigDecimal recvMinima = dec(MinimaHtlc.coinAmount(coin));   // mxUSDT the taker locked, I receive
         BigDecimal giveUsdt = dec(MinimaHtlc.stateAt(coin, 1));       // USDT they requested, I'd pay
-        if (recvMinima.signum() <= 0) return false;
-        if (validPos(p.min) && recvMinima.compareTo(BigDecimal.valueOf(p.min)) < 0) return false;   // min>0 = floor; min≤0/NaN = no floor (0.8.2 parity)
-        if (p.bids.isEmpty())   // legacy single-price order (pre-0.9.0) — behave exactly as before
-            return validPos(p.sell) && giveUsdt.compareTo(recvMinima.multiply(BigDecimal.valueOf(p.sell))) <= 0;
-        for (Order.Level t : p.bids) {   // sanitized: valid, sorted desc, ≤ MAX_LEVELS
+        if (recvMinima.signum() <= 0) return null;
+        if (validPos(p.min) && recvMinima.compareTo(BigDecimal.valueOf(p.min)) < 0) return null;   // min>0 = floor; min≤0/NaN = no floor (0.8.2 parity)
+        if (p.bids.isEmpty())   // legacy single-price order (pre-0.9.0) — behave exactly as before; never from the history
+            return replacedHash == null && validPos(p.sell) && giveUsdt.compareTo(recvMinima.multiply(BigDecimal.valueOf(p.sell))) <= 0 ? SCALAR : null;
+        for (int i = p.bids.size() - 1; i >= 0; i--) {   // sanitized: valid, sorted desc (best first) → tightest first
+            Order.Level t = p.bids.get(i);
             if (!validPos(t.price) || !validPos(t.amount)) continue;
             if (recvMinima.compareTo(BigDecimal.valueOf(t.amount)) > 0) continue;             // per-take cap
-            if (giveUsdt.compareTo(recvMinima.multiply(BigDecimal.valueOf(t.price))) <= 0) return true;
+            if (giveUsdt.compareTo(recvMinima.multiply(BigDecimal.valueOf(t.price))) > 0) continue;   // EXACT: I pay ≤ received × price
+            if (replacedHash != null && !OrderHistory.roomFor(o, true, t.price, t.amount, replacedHash, recvMinima)) continue;
+            return t;
         }
-        return false;
+        return null;
     }
 
     /**
@@ -3072,20 +3252,75 @@ public final class SwapEngine {
      * ≥ (mxUSDT given × tranche price).
      */
     /* package-private (not private) so unit tests can drive this fund-safety boundary directly. */
-    boolean acceptTakerBuyMinima(EthHtlc.Contract c) {
-        Order.Pair p = pairFor(c.tokenContract);
-        if (p == null || !p.enable) return false;
-        if (PriceOracle.jumpPending() || PriceOracle.pegOutdated()) return false;   // review 7 Nov: my peg may be priced off an outdated MEXC mid
+    boolean acceptTakerBuyMinima(EthHtlc.Contract c) { return buyFit(myOrder, c, null) != null; }
+
+    /** 0.2.56: the ask a buy lock fits ({@link #SCALAR} / null), the tightest (highest price) first; replacedHash as sellFit. */
+    private Order.Level buyFit(Order o, EthHtlc.Contract c, String replacedHash) {
+        Order.Pair p = pairFor(o, c.tokenContract);
+        if (p == null || !p.enable) return null;
+        if (PriceOracle.jumpPending() || PriceOracle.pegOutdated()) return null;   // review 7 Nov: my peg may be priced off an outdated MEXC mid
         BigDecimal giveMinima = dec(EthWallet.format(c.requestAmount, 18, 18));            // mxUSDT I'd give
         BigDecimal recvUsdt = dec(EthWallet.format(c.amount, decimalsOf(c.tokenContract), 18)); // USDT I'd receive
-        if (giveMinima.signum() <= 0) return false;
-        if (validPos(p.min) && giveMinima.compareTo(BigDecimal.valueOf(p.min)) < 0) return false;   // min>0 = floor; min≤0/NaN = no floor (0.8.2 parity)
-        if (p.asks.isEmpty())   // legacy single-price order — behave exactly as before
-            return validPos(p.buy) && recvUsdt.compareTo(giveMinima.multiply(BigDecimal.valueOf(p.buy))) >= 0;
-        for (Order.Level t : p.asks) {
+        if (giveMinima.signum() <= 0) return null;
+        if (validPos(p.min) && giveMinima.compareTo(BigDecimal.valueOf(p.min)) < 0) return null;   // min>0 = floor; min≤0/NaN = no floor (0.8.2 parity)
+        if (p.asks.isEmpty())   // legacy single-price order — behave exactly as before; never from the history
+            return replacedHash == null && validPos(p.buy) && recvUsdt.compareTo(giveMinima.multiply(BigDecimal.valueOf(p.buy))) >= 0 ? SCALAR : null;
+        for (int i = p.asks.size() - 1; i >= 0; i--) {
+            Order.Level t = p.asks.get(i);
             if (!validPos(t.price) || !validPos(t.amount)) continue;
             if (giveMinima.compareTo(BigDecimal.valueOf(t.amount)) > 0) continue;             // per-take cap
-            if (recvUsdt.compareTo(giveMinima.multiply(BigDecimal.valueOf(t.price))) >= 0) return true;
+            if (recvUsdt.compareTo(giveMinima.multiply(BigDecimal.valueOf(t.price))) < 0) continue;   // EXACT: I receive ≥ given × price
+            if (replacedHash != null && !OrderHistory.roomFor(o, false, t.price, t.amount, replacedHash, giveMinima)) continue;
+            return t;
+        }
+        return null;
+    }
+
+    // ---- 0.2.56 (port of atomix-mds 0.1.83 / 0.1.84 honour): a lock priced on my own recently REPLACED order ----
+    // Every gate above applies unchanged to a replaced order (price gate, pair enabled, minimum, level size); the take
+    // minimum, timelock margin, halt and burst stay in front of it in the callers. OTC never uses it.
+
+    /** The current order answers takes: an enabled pair with a level (or a legacy best-price scalar). */
+    private static boolean liveNow(Order o) { return o != null && o.hasLiquidity(); }
+
+    /** Does this sell lock fit my current order or, failing that, one of my orders replaced at most
+     *  HONOUR_GRACE_BLOCKS before the lock's coin was created (consensus data, so a slow maker still answers it)? On a
+     *  fit the lock's fill is recorded against that level (idempotent per hashlock). */
+    boolean sellAnswerable(JSONObject coin, String reqTokenAddr, String hash) {
+        Order cur = myOrder;
+        if (cur == null) return false;
+        BigDecimal amt = dec(MinimaHtlc.coinAmount(coin));
+        Order.Level l = sellFit(cur, coin, reqTokenAddr, null);
+        if (l != null) { if (l != SCALAR) OrderHistory.noteFill(cur, true, l.price, hash, amt); return true; }
+        if (!liveNow(cur)) { OrderHistory.clear(); return false; }   // no live order = stop
+        long created = parseBlock(coin.optString("created", ""));
+        if (created <= 0) return false;
+        for (OrderHistory.Entry h : OrderHistory.replaced()) {
+            if (created > h.replacedAtBlock + Order.HONOUR_GRACE_BLOCKS) continue;
+            Order.Level r = sellFit(h.order, coin, reqTokenAddr, hash);
+            if (r != null) { OrderHistory.noteFill(h.order, true, r.price, hash, amt); return true; }
+        }
+        return false;
+    }
+
+    /** Does this buy lock fit my current order or, failing that (only for a take announced by its taker's handshake),
+     *  one of my orders replaced at most HONOUR_GRACE_BLOCKS before {@code tip}? Judged at the tip, never by a notice's
+     *  block: a notice coin can be posted in advance, so its block proves nothing about when the taker priced. */
+    boolean buyAnswerable(EthHtlc.Contract c, int tip) {
+        return buyAnswerable(c, tip, c.hashlock != null && incoming.contains(MinimaHtlc.normKey(c.hashlock)));
+    }
+    boolean buyAnswerable(EthHtlc.Contract c, int tip, boolean announced) {
+        Order cur = myOrder;
+        if (cur == null) return false;
+        BigDecimal amt = dec(EthWallet.format(c.requestAmount, 18, 18));
+        Order.Level l = buyFit(cur, c, null);
+        if (l != null) { if (l != SCALAR) OrderHistory.noteFill(cur, false, l.price, c.hashlock, amt); return true; }
+        if (!liveNow(cur)) { OrderHistory.clear(); return false; }
+        if (tip <= 0 || c.hashlock == null || !announced) return false;
+        for (OrderHistory.Entry h : OrderHistory.replaced()) {
+            if (tip > h.replacedAtBlock + Order.HONOUR_GRACE_BLOCKS) continue;
+            Order.Level r = buyFit(h.order, c, c.hashlock);
+            if (r != null) { OrderHistory.noteFill(h.order, false, r.price, c.hashlock, amt); return true; }
         }
         return false;
     }
@@ -3155,8 +3390,7 @@ public final class SwapEngine {
         return gotMinima.signum() > 0 && gotUsdt.signum() > 0 && approxEq(gotMinima, wantMinima) && approxEq(gotUsdt, wantUsdt);
     }
 
-    private Order.Pair pairFor(String tokenAddr) {
-        Order o = myOrder;
+    private Order.Pair pairFor(Order o, String tokenAddr) {
         EthNet.Token tk = net.tokenByAddress(tokenAddr);
         if (o == null || tk == null) return null;
         return o.pairs.get(tk.symbol);

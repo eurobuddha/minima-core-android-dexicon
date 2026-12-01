@@ -20,6 +20,7 @@ import com.eurobuddha.atomix.eth.EthSend;
 import com.eurobuddha.atomix.eth.EthWallet;
 import com.eurobuddha.atomix.swap.Order;
 import com.eurobuddha.atomix.swap.SwapDb;
+import com.eurobuddha.atomix.swap.SwapEngine;
 import com.eurobuddha.atomix.swap.SwapVisibility;
 import com.eurobuddha.dexicon.doors.DoorForwards;
 import com.eurobuddha.dexicon.doors.DoorHost;
@@ -694,7 +695,9 @@ public final class DoorsTab extends LinearLayout {
         for (SwapDb.Swap s : all) if (!SwapVisibility.isTerminal(s)) more++;
         if (sw != null && !SwapVisibility.isTerminal(sw)) more--;
         sig.append(sell).append(paired).append(coinOk).append(usdtOk).append(ethOk).append(coin()).append(more);
-        if (sw != null) sig.append(sw.hash).append(sw.status).append(sw.sellAmount).append(sw.buyAmount);
+        // AtomiX 0.2.56: my USDT counter-leg that has not read back as sent says why (its row stays LOCKED meanwhile)
+        String unanswered = sw == null ? null : SwapEngine.unansweredNote(sw, host.events(sw.hash));
+        if (sw != null) sig.append(sw.hash).append(sw.status).append(sw.sellAmount).append(sw.buyAmount).append(unanswered);
         if (sig.toString().equals(stagesSig)) return;   // unchanged: no relayout under a finger that is typing
         stagesSig = sig.toString();
 
@@ -716,6 +719,7 @@ public final class DoorsTab extends LinearLayout {
             else if (DoorStatus.neverLocked(sw, host.events(sw.hash)) != null)   // AtomiX 0.2.52
                 stages.addView(stage("Not locked — nothing of your " + sw.sellAmount + " " + st + " was sent", STG_WARN));
             else if (SwapDb.ST_ERROR.equals(sw.status)) stages.addView(stage("Stopped — see the swap below for what happened", STG_WARN));
+            else if (unanswered != null) stages.addView(stage(DoorHost.mx(unanswered), STG_WARN));   // the note says "Not answered…" + why
             else {
                 int a = stageIndex(sw.status);
                 stages.addView(stage("Locked your " + sw.sellAmount + " " + st, legState(1, a)));

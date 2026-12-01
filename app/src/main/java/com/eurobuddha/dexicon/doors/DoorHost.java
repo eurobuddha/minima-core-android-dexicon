@@ -123,6 +123,15 @@ public final class DoorHost {
     public static final long OTC_REPUBLISH_INTERVAL_MS = 30 * 60_000;
     /** AtomiX publishedNote (0.2.54): the cadence the order really re-publishes at, not the 15-min promise it signs. */
     static String publishedNote() { return "✓ Order published — auto-refreshes every " + (REPUBLISH_INTERVAL_MS / 60_000) + " min"; }
+    /** AtomiX 0.2.56 MainActivity.WITHDRAWN_BY_USER: set by the user's own withdraw / disable, cleared by the user's own
+     *  confirmed Publish and by a market switch (0.2.57); parked per market (MKT_BOOL). Same prefs key as AtomiX. */
+    public static final String WITHDRAWN_BY_USER = "withdrawn_by_user";
+    static final String WITHDRAWN_BY_YOU_STATUS = "✓ Withdrawn by you — removed from the book. It stays off until you publish it again.";
+    /** AtomiX 0.2.56 withdrawFailedStatus: a withdraw whose tombstone did not go out leaves the market off; here
+     *  {@link #flushWithdrawal} (the withdraw_pending_ marker, set before the send) re-sends it every pass. */
+    static String withdrawFailedStatus(String message) {
+        return "Withdraw failed: " + message + ". Your market stays off: no take is answered from it, nothing re-publishes it, and the withdraw is sent again automatically.";
+    }
     /** AtomiX floorStatus (0.2.50): what the $5 make floor left out is said, never dropped silently; an order the floor
      *  emptied went out as the no-liquidity tombstone, and the maker is told nothing is published. */
     static String floorStatus(Order o, String status) {
@@ -350,7 +359,9 @@ public final class DoorHost {
                     .putBoolean(com.eurobuddha.atomix.swap.PriceOracle.P_ENABLE, false)
                     .putBoolean(com.eurobuddha.atomix.swap.PriceOracle.P_WITHDRAWN, true)
                     .remove("last_publish_ok").putBoolean("otc_enable", false).putBoolean("otc_auto", false)
-                    .remove("otc_last_publish_ok").apply();
+                    .remove("otc_last_publish_ok")
+                    .putBoolean(WITHDRAWN_BY_USER, false)   // AtomiX 0.2.57: the arriving market was not withdrawn by the user
+                    .apply();
             com.eurobuddha.atomix.swap.PriceOracle.resetForSwitch(prefs);
             try { engine.setMyOrder(new Order()); } catch (Exception ignored) {}   // disarm now
             restoreMarket(prefs, target.key);
@@ -401,7 +412,7 @@ public final class DoorHost {
     private static final String[] MKT_STR = { "order_config", com.eurobuddha.atomix.swap.PriceOracle.P_STEP, com.eurobuddha.atomix.swap.PriceOracle.P_SIZE,
             com.eurobuddha.atomix.swap.PriceOracle.P_ASK_SIZE, com.eurobuddha.atomix.swap.PriceOracle.P_BID_SIZE, com.eurobuddha.atomix.swap.PriceOracle.P_BIAS,
             com.eurobuddha.atomix.swap.PriceOracle.P_REPRICE, com.eurobuddha.atomix.swap.PriceOracle.P_LEVELS, "otc_sell_size", "otc_buy_size" };
-    private static final String[] MKT_BOOL = { "auto_publish", com.eurobuddha.atomix.swap.PriceOracle.P_ENABLE, "otc_enable", "otc_auto" };
+    private static final String[] MKT_BOOL = { "auto_publish", com.eurobuddha.atomix.swap.PriceOracle.P_ENABLE, "otc_enable", "otc_auto", WITHDRAWN_BY_USER };
 
     static void snapshotMarket(SharedPreferences prefs, String curKey) {
         try {
@@ -820,6 +831,7 @@ public final class DoorHost {
     /** Save the editor's order and arm the responder guard with it at once (AtomiX saveOrder). */
     public boolean saveOrder(Order o) {
         if (switching) return false;
+        o.cleanPrices();   // AtomiX 0.2.57: a hand-typed price is saved as the number that gets signed (the responder arms from this)
         prefs.edit().putString("order_config", Order.toConfigJson(o)).apply();
         armMaker();
         return true;
@@ -865,7 +877,8 @@ public final class DoorHost {
             @Override public void onSent(String txpowid) {
                 if (gen != PublishGate.gen()) return;
                 // opt in to keep it live + fresh ONLY once it is on the book (a failed or voided publish leaves it off)
-                prefs.edit().putLong("last_publish_ok", System.currentTimeMillis()).putBoolean("auto_publish", true).apply();
+                // AtomiX 0.2.56: the user's own Publish ends "Withdrawn by you" (here once it is on the book, with auto_publish)
+                prefs.edit().putLong("last_publish_ok", System.currentTimeMillis()).putBoolean("auto_publish", true).putBoolean(WITHDRAWN_BY_USER, false).apply();
                 if (peg == PriceOracle.PEG_APPLIED || wide) PriceOracle.commitPeg(prefs, pegMid, wide);
                 engine.setMyOrder(armable(o));
                 st.say(floorStatus(o, !o.hasLiquidity() ? "✓ Order withdrawn — removed from the book" : wide
@@ -885,7 +898,8 @@ public final class DoorHost {
     public void pushOrderEdit(final Order o, Status st) {
         if (switching) { st.say(SWITCHING); return; }
         final boolean live = o.hasLiquidity();
-        if (!live) prefs.edit().putBoolean("auto_publish", false).apply();   // first, kill-safe
+        // first, kill-safe; AtomiX 0.2.56: remembered as the user's own withdraw (said in those words)
+        if (!live) prefs.edit().putBoolean("auto_publish", false).putBoolean(WITHDRAWN_BY_USER, true).apply();
         if (live) { String no = makerBlock(); if (no != null) { st.say("Saved. " + no); return; } }
         else if (!makerReady()) { st.say("Saved and switched off. The withdrawal goes out once the node is connected."); return; }
         o.minimaPublicKey = myPk(); o.ethAddress = wallet.address(); o.usdtAvail = usdtAvail();
@@ -906,11 +920,12 @@ public final class DoorHost {
                 if (peg == PriceOracle.PEG_APPLIED || wide) PriceOracle.commitPeg(prefs, pegMid, wide);
                 engine.setMyOrder(live ? armable(o) : new Order());
                 if (!live) withdrawalLanded(m0);
-                st.say(floorStatus(o, live ? "✓ Order updated" : "✓ Order withdrawn — removed from the book"));
+                st.say(floorStatus(o, live ? "✓ Order updated" : WITHDRAWN_BY_YOU_STATUS));
                 changed();
                 h.postDelayed(() -> scanBooks(DoorHost.this::changed), 2000);
             }
-            @Override public void onFailed(String message) { st.say((live ? "Update" : "Withdraw") + " failed: " + mx(message)); }
+            // AtomiX 0.2.56: a withdraw stays a withdraw even when its send failed
+            @Override public void onFailed(String message) { st.say(live ? "Update failed: " + mx(message) : withdrawFailedStatus(mx(message))); }
         };
         if (live) engine.ensureLadderCoins(o, !com.eurobuddha.atomix.MainActivity.SWEEP_ACTIVE, () -> {
             String late = makerBlock();   // the gate may have shut during the coin reads: a live order is not published

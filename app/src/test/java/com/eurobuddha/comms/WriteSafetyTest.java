@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/test/java/com/eurobuddha/comms/WriteSafetyTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/comms/WriteSafetyTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.comms;
 
 import android.content.SharedPreferences;

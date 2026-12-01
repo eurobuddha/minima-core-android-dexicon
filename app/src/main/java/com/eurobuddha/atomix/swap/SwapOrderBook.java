@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import com.goterl.lazysodium.LazySodium;
@@ -11,6 +11,7 @@ import com.eurobuddha.comms.CommsTransport;
 import com.eurobuddha.comms.Hex;
 import com.eurobuddha.comms.NodeApi;
 import com.eurobuddha.atomix.TradingContext;
+import com.eurobuddha.atomix.SwapLog;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -136,6 +137,21 @@ public final class SwapOrderBook {
         }catch(Exception invalid){throw new IllegalArgumentException(BALANCE_ERROR);}
     }
 
+    /** 0.2.56 (port of atomix-mds 0.1.88): the user's market is off (auto_publish false) but its withdraw never went out
+     *  (PublishGate.tombstoneOwed): send the tombstone again, quietly, from the keep-alive of either host. {@code saved}
+     *  = the saved order (its pairs are disabled here). Nothing while another publish holds the slot (next tick). */
+    public static void resendOwedTombstone(NodeApi node, LazySodium ls, CommsIdentity id, Order saved, String minimaPk, String ethAddress) {
+        if (saved == null || id == null || minimaPk == null || !PublishGate.tombstoneOwed(com.eurobuddha.atomix.TradingContext.active())
+                || !PublishGate.tryAcquire(PublishGate.ORDER)) return;
+        for (Order.Pair p : saved.pairs.values()) p.enable = false;
+        saved.minimaPublicKey = minimaPk; saved.ethAddress = ethAddress;
+        SwapLog.w("user withdraw not on the book — sending the tombstone again");
+        publish(node, ls, id, saved, new CommsTransport.SendCb() {
+            @Override public void onSent(String txpowid) { PublishGate.release(PublishGate.ORDER); SwapLog.d("owed tombstone OK " + txpowid); }
+            @Override public void onFailed(String message) { PublishGate.release(PublishGate.ORDER); SwapLog.w("owed tombstone FAIL: " + message); }
+        });
+    }
+
     /** Sign {@code order} with my comms key and broadcast it to the book. */
     public static void publish(NodeApi node, LazySodium ls, CommsIdentity id, Order order, CommsTransport.SendCb cb) {
         publish(node, ls, id, order, PublishGate.gen(), cb);
@@ -151,25 +167,41 @@ public final class SwapOrderBook {
             // The make floor, at the one place every order is signed (after publishFresh's balance clamps): a level
             // worth under $5 is not published; an order left with none goes out as the no-liquidity tombstone.
             order.dropUnderFloor();
+            // 0.2.56 (port of atomix-mds 0.1.83): clean decimal prices, in place, so the order the maker keeps answering
+            // against IS the one signed here (0.0029105999999999997 → 0.0029106)
+            order.cleanPrices();
             order.ts = System.currentTimeMillis();
             order.keepAliveSecs = Order.KEEPALIVE_SECS;   // the promise every publish keeps (MainActivity.REPUBLISH_INTERVAL_MS)
             order.commsPublicId = id.publicId();
             byte[] msg = order.toJson().toString().getBytes(StandardCharsets.UTF_8);
             byte[] sig = new byte[Sign.BYTES];
-            if (!ls.cryptoSignDetached(sig, msg, msg.length, id.signSk)) { cb.onFailed("sign failed"); return; }
+            if (!ls.cryptoSignDetached(sig, msg, msg.length, id.signSk)) {
+                PublishGate.noteSent(order.market(), order.hasLiquidity(), false, false);
+                cb.onFailed("sign failed"); return;
+            }
             JSONObject extra = new JSONObject();
             extra.put("1", "0x" + Hex.to(id.signPk));
             extra.put("2", "0x" + Hex.to(sig));
             if (!current(order, generation) || !authorized.getAsBoolean()) { cb.onFailed(MARKET_ERROR); return; }
+            // 0.2.56: the order this publish replaces, and whether it may be honoured once replaced (OrderHistory)
+            final OrderHistory.Pending replacing = OrderHistory.publishing(order);
+            final boolean live = order.hasLiquidity();
             CommsTransport.postBlob(node, destination, CommsTransport.MESSAGE_AMOUNT, CommsTransport.NATIVE,
                     Hex.to(msg), extra, () -> current(order, generation) && authorized.getAsBoolean(), new CommsTransport.SendCb() {
                         @Override public void onSent(String txpowid) {
-                            if (!current(order, generation) || !authorized.getAsBoolean()) { cb.onFailed(MARKET_ERROR); return; }
+                            OrderHistory.published(replacing, order);   // it IS on the wire, superseded or not
+                            boolean ok = current(order, generation) && authorized.getAsBoolean();
+                            PublishGate.noteSent(order.market(), live, true, ok);   // 0.2.56 (atomix-mds 0.1.88): a tombstone owed is settled
+                            if (!ok) { cb.onFailed(MARKET_ERROR); return; }
                             cb.onSent(txpowid);
                         }
-                        @Override public void onFailed(String message) { cb.onFailed(message); }
+                        @Override public void onFailed(String message) {
+                            PublishGate.noteSent(order.market(), live, false, false);   // a withdraw that did not go out is owed
+                            cb.onFailed(message);
+                        }
                     });
         } catch (Exception e) {
+            PublishGate.noteSent(order.market(), order.hasLiquidity(), false, false);
             cb.onFailed("publish: " + e.getMessage());
         }
     }

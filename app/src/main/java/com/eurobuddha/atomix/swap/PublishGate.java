@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/PublishGate.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/PublishGate.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.SystemClock;
@@ -46,4 +46,23 @@ public final class PublishGate {
 
     /** User/safety intent changed — every in-flight AUTO publish result is now stale. */
     public static synchronized void bumpGen() { gen++; }
+
+    // ---- 0.2.56 (port of atomix-mds 0.1.88 offSent): a withdraw must be the newest thing on the book ----
+    // After the user's withdraw the market stayed LIVE on the book, answered by nobody and withdrawn by nobody, when the
+    // tombstone's own send failed: takers who locked on it waited for their timelock. owed = the market whose tombstone
+    // must be sent again (null = none); both hosts' keep-alive sends it while the user's market is off (auto_publish
+    // false). The donor's second case (an auto publish in flight landing after the withdraw) cannot happen here: the
+    // book keeps the freshest order per signer BY ITS SIGNED ts, and an auto publish is signed before the user's withdraw
+    // (one signed after it fails PublishGate's generation check and is never posted).
+    private static com.eurobuddha.atomix.TradingContext owed = null;
+
+    /** SwapOrderBook.publish's outcome. A tombstone that failed to send: owed. A tombstone on the wire, or a live order a
+     *  current action published: settled. */
+    static synchronized void noteSent(com.eurobuddha.atomix.TradingContext market, boolean live, boolean sent, boolean current) {
+        if (!live && !sent) owed = market;
+        else if (sent && (!live || current) && owed == market) owed = null;
+    }
+    /** A tombstone of {@code market} the keep-alive must still send (and clear on success). */
+    public static synchronized boolean tombstoneOwed(com.eurobuddha.atomix.TradingContext market) { return market != null && owed == market; }
+    static synchronized void resetOwedForTest() { owed = null; }
 }

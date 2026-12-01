@@ -141,7 +141,9 @@ public final class MarketTab extends LinearLayout {
         Order.Pair p = o.pairs.isEmpty() ? null : o.pairs.values().iterator().next();
         android.content.SharedPreferences pr = host.prefs();
         boolean live = pr.getBoolean("auto_publish", false), pegged = pr.getBoolean(PriceOracle.P_ENABLE, false), withdrawn = pr.getBoolean(PriceOracle.P_WITHDRAWN, false);
-        String state = p == null || !p.enable ? "Off — edit your order, then Publish."
+        // AtomiX 0.2.56 (SwapService's foreground line): the user's own withdraw is said in those words
+        String state = !live && pr.getBoolean(DoorHost.WITHDRAWN_BY_USER, false) ? "Withdrawn by you — it stays off until you publish it again."
+                : p == null || !p.enable ? "Off — edit your order, then Publish."
                 : !live ? "Saved, not published."
                 : pegged && withdrawn ? "Withdrawn — waiting for the " + PriceOracle.source() + " price feed."
                 : "Live" + (pegged ? " · pegged to " + PriceOracle.source() : "") + " · kept published by the background maker.";

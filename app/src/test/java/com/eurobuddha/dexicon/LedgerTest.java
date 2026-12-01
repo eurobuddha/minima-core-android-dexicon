@@ -401,4 +401,26 @@ public class LedgerTest {
         assertTrue(after.steps.toString().contains("You locked 5 MxUSD"));
         assertFalse("the retry superseded the decline", after.steps.toString().contains("Not locked"));
     }
+
+    /** AtomiX 0.2.56: my USDT counter-leg that did not read back as sent says "not answered yet" and why — never "locked"
+     *  and never "waiting for the taker"; once it is sent the card is the normal one again. */
+    @Test public void aCounterLegNotAnsweredSaysWhy() {
+        SwapDb.Swap s = new SwapDb.Swap();
+        s.hash = "cd".repeat(32); s.role = "RESPONDER"; s.direction = "MINIMA_TO_ERC20"; s.status = SwapDb.ST_LOCKED; s.myLegIsMinima = false;
+        s.sellToken = "USDT"; s.sellAmount = "5"; s.buyToken = "MxUSD"; s.buyAmount = "5"; s.created = 1_700_000_000_000L; s.updated = s.created;
+        TimeZone tz = TimeZone.getTimeZone("UTC");
+        String why = "Not answered yet: the USDT counter-leg was not sent (rpc down). Nothing went out; it is tried again on each poll while this lock leaves at least 60 blocks to answer it.";
+        List<SwapDb.Event> e = evs(ev(SwapDb.EV_DECLINED, "retry", why, s.created + 2000));
+        Ledger.Item it = Ledger.swap(s, e, null, 0, 0, null, null, tz);
+        assertTrue(it.sub, it.sub.endsWith("not answered yet"));
+        String steps = it.steps.toString();
+        assertTrue(steps, steps.contains(why));
+        assertFalse(steps, steps.contains("Not locked: "));
+        assertFalse(steps, steps.contains("Locking your"));
+        assertFalse(steps, steps.contains("Waiting for the taker to claim"));
+        e.add(0, ev(SwapDb.EV_CPSENT, "", "0x" + "ef".repeat(32), s.created + 9000));
+        Ledger.Item sent = Ledger.swap(s, e, null, 0, 0, null, null, tz);
+        assertTrue(sent.sub, sent.sub.endsWith("you locked · waiting for the taker to claim"));
+        assertTrue(sent.steps.toString().contains("You locked 5 USDT"));
+    }
 }

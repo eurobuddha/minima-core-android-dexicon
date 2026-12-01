@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import org.json.JSONArray;
@@ -98,6 +98,56 @@ public final class Order {
     /** A maker re-publishes this much BEFORE its promise runs out (every 600 s against ka 900), so a healthy maker's
      *  newest coin is normally ~12 blocks old against its 24-block window and never blinks out between publishes. */
     public static final int REPUBLISH_EARLY_SECS = 300;
+
+    /** 0.2.56 (port of atomix-mds 0.1.83, incident 30 Nov 2026 on the owner's own pegged maker): a taker sold 4 x 5000
+     *  MINIMA into the bids of the order at block 2447553; the peg re-priced at 2447556 and 2447566 and the maker judged
+     *  each lock against its CURRENT order only, so two locks priced on the replaced bids were never answered. A maker now
+     *  also honours a lock priced on one of its own orders REPLACED by another live order (never one it withdrew) when the
+     *  lock's coin was created at most this many blocks after the replacing publish started (OrderHistory). */
+    public static final int HONOUR_GRACE_BLOCKS = 12;
+    /** 0.2.56 (port of atomix-mds 0.1.84, item 9): a replaced order is KEPT this many blocks after its grace, so a SELL lock
+     *  created inside the grace is still answered when the maker is slow; the CP_BLOCKS_CHECK timelock gate is then the
+     *  only "too late" rule. A BUY lock is judged at the tip (tip <= replacedAtBlock + HONOUR_GRACE_BLOCKS). */
+    public static final int HONOUR_KEEP_BLOCKS = 60;
+    /** 0.2.56 (port of atomix-mds 0.1.83): every PUBLISHED level price is a clean decimal of at most this many places (a
+     *  pegged ladder computed 0.0029105999999999997 for 0.0029106, so a lock priced on one order missed the next by noise). */
+    public static final int PRICE_DP = 10;
+
+    /** A price as the nearest decimal of at most {@link #PRICE_DP} places (moves it by at most 5e-11; ties away from
+     *  zero, as JavaScript's toFixed does on the exact binary value). A price that would round to 0, or is not a
+     *  positive finite number, is left as it is. Prices only, never an amount. */
+    public static double cleanPrice(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v) || !(v > 0)) return v;
+        double r = new java.math.BigDecimal(v).setScale(PRICE_DP, java.math.RoundingMode.HALF_UP).doubleValue();
+        return r > 0 ? r : v;
+    }
+
+    /** Clean every level price and the best-price scalars in place (publish side only: SwapOrderBook.publish and the
+     *  peg's saved ladder), so the signed JSON, a taker's quote and this maker's accept gate read the same number.
+     *  Never applied to an order read from the book: a taker must price exactly what its maker signed. */
+    public Order cleanPrices() {
+        for (Pair p : pairs.values()) {
+            for (Level l : p.bids) l.price = cleanPrice(l.price);
+            for (Level l : p.asks) l.price = cleanPrice(l.price);
+            p.buy = cleanPrice(p.buy); p.sell = cleanPrice(p.sell);
+        }
+        return this;
+    }
+
+    /** The ladder this order offers, as one string (market, every pair's enable / min / scalars / levels). Two published
+     *  orders with the same signature are the same offer (a keep-alive that changed nothing). */
+    String ladderSignature() {
+        StringBuilder sb = new StringBuilder(String.valueOf(market));
+        for (Map.Entry<String, Pair> e : new java.util.TreeMap<>(pairs).entrySet()) {
+            Pair p = e.getValue();
+            sb.append('|').append(e.getKey()).append(':').append(p.enable).append(':').append(p.min)
+              .append(':').append(p.buy).append(':').append(p.sell).append(":b");
+            for (Level l : p.bids) sb.append(',').append(l.price).append('x').append(l.amount);
+            sb.append(":a");
+            for (Level l : p.asks) sb.append(',').append(l.price).append('x').append(l.amount);
+        }
+        return sb.toString();
+    }
 
     /** The window, in blocks, in which an order promising {@code ka} seconds is live. */
     public static int liveWindowBlocks(int ka) {

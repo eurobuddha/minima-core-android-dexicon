@@ -179,7 +179,7 @@ public final class RelayClient {
         try {
             JSONObject b = new JSONObject(t.post(url + "/dex/publish", raw));
             ok = b.optBoolean("ok", false); err = b.optString("error", "");
-        } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+        } catch (Exception e) { logFailure(url, e); err = String.valueOf(e.getMessage()); }
         mark(url, ok || "stale seq".equals(err), err);
         return new PublishResult(url, ok, err);
     }
@@ -190,7 +190,7 @@ public final class RelayClient {
         long since; synchronized (this) { Long c = cursors.get(url); since = c == null ? 0 : c; }
         String text;
         try { text = t.get(url + "/dex/book?market=" + enc(market) + "&since=" + since + "&hold=" + hold); }
-        catch (Exception e) { mark(url, false, e.getMessage()); return -1; }
+        catch (Exception e) { logFailure(url, e); mark(url, false, e.getMessage()); return -1; }
         JSONObject body;
         try { body = new JSONObject(text); } catch (Exception e) { mark(url, false, "bad json"); return -1; }
         JSONArray orders = body.optJSONArray("orders");
@@ -224,7 +224,7 @@ public final class RelayClient {
             try {
                 JSONObject b = new JSONObject(t.post(url + fPath, raw));
                 ok = b.optBoolean("ok", false); err = b.optString("error", "");
-            } catch (Exception e) { err = String.valueOf(e.getMessage()); }
+            } catch (Exception e) { logFailure(url, e); err = String.valueOf(e.getMessage()); }
             mark(url, ok || "stale seq".equals(err), err);
             return new PublishResult(url, ok, err);
         }));
@@ -243,7 +243,7 @@ public final class RelayClient {
         long since; synchronized (this) { Long c = inboxCursors.get(url); since = c == null ? 0 : c; }
         String text;
         try { text = t.get(url + "/dex/inbox?pk=" + publicId + "&since=" + since + "&hold=" + hold); }
-        catch (Exception e) { mark(url, false, e.getMessage()); return fresh; }
+        catch (Exception e) { logFailure(url, e); mark(url, false, e.getMessage()); return fresh; }
         JSONObject body;
         try { body = new JSONObject(text); } catch (Exception e) { mark(url, false, "bad json"); return fresh; }
         JSONArray msgs = body.optJSONArray("messages");
@@ -287,6 +287,13 @@ public final class RelayClient {
             } catch (Exception ignored) { /* 404 / down / not json: no discovery from this relay */ }
         }
         return found;
+    }
+
+    /** A relay poll / publish that failed, in logcat with the relay's FULL url (owner incident 1 Dec 2026: three relays
+     *  "Read timed out" on one phone and nothing in the log). Logging only: a JVM test without Android's Log is not
+     *  failed by it. */
+    static void logFailure(String url, Exception e) {
+        try { android.util.Log.w("DexiconRelay", url + " " + e); } catch (RuntimeException notOnAndroid) { /* plain JVM test */ }
     }
 
     private static String sigOf(String raw) { try { return new JSONObject(raw).optString("sig", ""); } catch (Exception e) { return ""; } }

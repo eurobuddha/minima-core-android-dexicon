@@ -80,8 +80,13 @@ android {
         // 0.3.81: AtomiX 0.2.55 vendored (9d6f070f75c1a783917c4114b8bdb5a516476c95) + its host rules in DoorHost: $5 make /
         // $1 take, stale makers via `ka`, independent parallel sell-sweep parts on pinned coins, a buy sweep that stops
         // when a maker was not told, never-locked rows, gas / faucet start checks, the 10-min order re-publish.
-        versionCode 381
-        versionName "0.3.81"
+        // 0.3.82: AtomiX 0.2.57 vendored (d59a0b53e4bfad728e3c13d152beb830aaf139f1): a maker honours locks priced on its own
+        // just-replaced order (swap/OrderHistory), clean decimal prices, a lock not answered says why, counter-leg failure
+        // records; host: "Withdrawn by you" (parked per market, cleared by a switch), saved ladders carry clean prices, a
+        // maker card says "not answered yet". Relay diagnostics: connect/TLS vs reply in HttpTransport, failures logged
+        // with the relay's full url (tag DexiconRelay).
+        versionCode 382
+        versionName "0.3.82"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

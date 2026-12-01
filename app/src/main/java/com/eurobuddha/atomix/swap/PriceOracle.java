@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.55 app/src/main/java/com/eurobuddha/atomix/swap/PriceOracle.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/PriceOracle.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.SharedPreferences;
@@ -394,6 +394,7 @@ public final class PriceOracle {
         p.buy = 0; p.sell = 0;   // re-derived from the fresh levels (editor-authoritative pattern)
         Order.sanitize(p);       // drops any bid a huge step pushed ≤ 0
         if (p.asks.isEmpty() && p.bids.isEmpty()) return PEG_STALE;   // belt: nothing valid → don't publish
+        o.cleanPrices();         // 0.2.56: the saved ladder (what the responder arms with) carries the prices that get signed
         prefs.edit().putString("order_config", Order.toConfigJson(o)).apply();
         synchronized (LOCK) { appliedMid = m; }
         return stale ? PEG_WIDE : PEG_APPLIED;

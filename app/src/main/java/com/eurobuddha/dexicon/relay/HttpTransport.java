@@ -32,18 +32,26 @@ public final class HttpTransport implements RelayClient.Transport {
             c.setConnectTimeout(10_000);
             c.setReadTimeout(readTimeoutMs);
             c.setUseCaches(false);
-            if (body != null) {
+            byte[] b = body == null ? null : body.getBytes(StandardCharsets.UTF_8);
+            if (b != null) {
                 c.setRequestProperty("Connection", "close");
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json");
-                byte[] b = body.getBytes(StandardCharsets.UTF_8);
                 c.setFixedLengthStreamingMode(b.length);
-                try (OutputStream o = c.getOutputStream()) { o.write(b); }
             }
-            int code = c.getResponseCode();
-            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            if (in == null) throw new IOException("HTTP " + code);
-            String text = read(in);
+            // Diagnostics (owner incident 1 Dec 2026: three relays "Read timed out" on one phone, nothing in the log): the
+            // connection is opened on its own so a failure says WHICH half failed - connect/TLS (DNS, TCP, handshake) or
+            // the reply (the server, or the path to it, went quiet after the connection was up). Same timeouts as before.
+            try { c.connect(); }
+            catch (IOException e) { throw new IOException("connect/TLS: " + e.getMessage(), e); }
+            if (b != null) try (OutputStream o = c.getOutputStream()) { o.write(b); }
+            int code; InputStream in; String text;
+            try {
+                code = c.getResponseCode();
+                in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                text = in == null ? null : read(in);
+            } catch (IOException e) { throw new IOException("reply: " + e.getMessage(), e); }
+            if (text == null) throw new IOException("HTTP " + code);
             // The relay answers 4xx/5xx with a JSON {ok:false,error} body; hand it back so the caller can show the reason.
             if (code >= 400 && (text.isEmpty() || !text.trim().startsWith("{"))) throw new IOException("HTTP " + code);
             return text;
