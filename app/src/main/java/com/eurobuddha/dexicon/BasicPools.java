@@ -146,8 +146,8 @@ final class BasicPools {
         BigDecimal in = parse(amount.getText().toString());
         boolean ok = false;
         PoolRouter.Route r = null;
-        explain.setText(buy ? "Swap straight against the pools at today's price. Settles in about a minute. You get the amount shown, or nothing happens and nothing is spent."
-                : "Sell MINIMA to the pools for MxUSD at today's price. Settles in about a minute. You get the amount shown, or nothing happens.");
+        explain.setText((buy ? "Swap straight against the pools at today's price." : "Sell MINIMA to the pools for MxUSD at today's price.")
+                + " Settles in about a minute. If the pool price moves first, Dexicon re-prices your swap and sends it at the best price then.");
         if (!act.paired()) {
             getAmt.setText("—");
             status.addView(BasicView.note(c, "Connect your node to swap. Open " + NodeApi.nodeApp(act)[1] + " and enable Dexicon under Apps.", null, null, false));
@@ -203,12 +203,14 @@ final class BasicPools {
                 .setPositiveButton("Swap", (d, w) -> swap(r.totalIn, dir)).setNegativeButton("Cancel", null).show());
     }
 
-    /** Owner (2 Dec 2026): a moved pool is not a reason to stop. Only a failure that proves nothing went out is retried. */
+    /** Owner (2 Dec 2026): a moved pool is not a reason to stop. Only a failure that proves nothing went out is retried.
+     *  Never "Node rejected txnpost": TxPost also reports a txnpost left PENDING (awaiting approval on the node) that way —
+     *  it may still go out, and a re-priced resend on fresh coins would then trade twice. */
     static boolean repriceable(String m) {
         if (m == null || com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(m)) return false;
         String l = m.toLowerCase(java.util.Locale.ROOT);
         return l.contains("nothing was signed") || l.contains("nothing was posted") || l.contains("nothing was broadcast")
-                || l.contains("already in another queued transaction") || l.startsWith("node rejected txnpost");
+                || l.contains("already in another queued transaction");
     }
 
     /** PandaPools SwapView.doSwap, with its receipt line — the transaction id stays in the log for Advanced, never shown here.

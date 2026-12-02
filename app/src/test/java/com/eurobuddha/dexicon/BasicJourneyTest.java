@@ -208,7 +208,7 @@ public class BasicJourneyTest {
         assertTrue(BasicPools.repriceable("An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed."));
         assertTrue(BasicPools.repriceable("An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted."));
         assertTrue(BasicPools.repriceable("The pool covenant rejects this transaction. Nothing was posted."));
-        assertTrue(BasicPools.repriceable("Node rejected txnpost: invalid"));
+        assertFalse(BasicPools.repriceable("Node rejected txnpost: invalid"));   // may be a post left pending on the node: never resend
         assertFalse(BasicPools.repriceable(com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN));
         assertFalse(BasicPools.repriceable("could not get a payout address"));
         assertFalse(BasicPools.repriceable(null));

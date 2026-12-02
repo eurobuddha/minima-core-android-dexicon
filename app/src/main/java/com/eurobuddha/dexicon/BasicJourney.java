@@ -234,7 +234,7 @@ final class BasicJourney {
         if (failed) {
             j.end = End.CALM; j.at = 1;
             j.endTitle = "Didn't go through";
-            j.endBody = "A pool moved before your swap landed. Nothing was spent" + (paid.isEmpty() ? "." : "; your " + paid.replaceAll("^[0-9.,]+ ", "") + " is still here.");
+            j.endBody = "The swap didn't go through. Nothing was spent" + (paid.isEmpty() ? "." : "; your " + paid.replaceAll("^[0-9.,]+ ", "") + " is still here.");
             return j;
         }
         if (unsure && !confirmed) {
