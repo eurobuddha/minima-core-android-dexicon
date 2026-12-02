@@ -72,7 +72,7 @@ final class BasicAtomix {
             if (all != null) amount.setText(DoorPlan.legMinima(DoorPlan.parseD(all.replace(",", ""), 0)));
         });
         card.addView(avail);
-        card.addView(BasicView.divider(c), Ui.wide(c, 12, 12));
+        card.addView(BasicView.divider(c, 12, 12));
         card.addView(BasicView.text(c, "You get about", 12.5f, Design.DIM(), Design.sans()));
         LinearLayout getRow = new LinearLayout(c); getRow.setGravity(Gravity.CENTER_VERTICAL);
         getAmt = BasicView.text(c, "0", 30f, Design.IN(), Design.monoBold());

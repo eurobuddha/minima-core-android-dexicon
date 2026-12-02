@@ -360,6 +360,14 @@ final class BasicView {
         return d;
     }
 
+    /** A 1dp hairline with margins. Never pass the divider Ui.wide params: their WRAP_CONTENT height lets a bare View fill the whole card. */
+    static View divider(Context c, int topDp, int bottomDp) {
+        View d = divider(c);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) d.getLayoutParams();
+        lp.topMargin = Design.dp(c, topDp); lp.bottomMargin = Design.dp(c, bottomDp);
+        return d;
+    }
+
     /** A round coin mark: M (MINIMA, orange), $ (MxUSD, green), T (USDT, teal), Ξ (ETH). */
     static TextView coin(Context c, String ticker) {
         int bg; String m; int ink = 0xFFFFFFFF;

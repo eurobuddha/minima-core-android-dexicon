@@ -68,7 +68,7 @@ final class BasicPools {
         avail.setMinHeight(Design.dp(c, 32)); avail.setGravity(Gravity.CENTER_VERTICAL);
         avail.setOnClickListener(v -> { BigDecimal all = buy ? act.mxusdSendable() : act.minimaSendable(); if (all.signum() > 0) amount.setText(all.stripTrailingZeros().toPlainString()); });
         card.addView(avail);
-        card.addView(BasicView.divider(c), Ui.wide(c, 8, 12));
+        card.addView(BasicView.divider(c, 8, 12));
         card.addView(BasicView.text(c, "You get", 12.5f, Design.DIM(), Design.sans()));
         LinearLayout getRow = new LinearLayout(c); getRow.setGravity(Gravity.CENTER_VERTICAL);
         getAmt = BasicView.text(c, "0", 30f, Design.IN(), Design.monoBold());

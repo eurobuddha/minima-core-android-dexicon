@@ -46,14 +46,14 @@ final class BasicExchange {
         card.addView(amount);
         avail = BasicView.text(c, "", 12f, Design.DIM(), Design.sans());
         card.addView(avail);
-        card.addView(BasicView.divider(c), Ui.wide(c, 10, 12));
+        card.addView(BasicView.divider(c, 10, 12));
         card.addView(BasicView.text(c, "Your price · MxUSD per MINIMA", 12.5f, Design.DIM(), Design.sans()));
         price = BasicPools.amountInput(c);
         price.setTextSize(24f);
         card.addView(price);
         chips = new LinearLayout(c);
         card.addView(chips, Ui.wide(c, 6, 0));
-        card.addView(BasicView.divider(c), Ui.wide(c, 12, 10));
+        card.addView(BasicView.divider(c, 12, 10));
         total = BasicView.text(c, "", 14f, Design.TEXT(), Design.sansBold());
         card.addView(total);
         root.addView(card, Ui.wide(c, 0, 12));
