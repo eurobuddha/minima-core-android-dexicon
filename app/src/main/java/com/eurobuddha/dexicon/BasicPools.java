@@ -37,16 +37,23 @@ final class BasicPools {
     private final EditText amount;
     private final TextView payCoin, avail, getAmt, getCoin, rate, explain, ctaBtn;
     private final List<Pool> pools = new ArrayList<>();
-    private boolean buy = true, posting, scanned;
+    /** Owner (2 Dec 2026): a swap never stops because a pool moved. It is re-priced on a fresh scan and sent again, until this long has passed. */
+    static final long REPRICE_FOR_MS = 5 * 60_000L;
+    /** While the page is open the pools are rescanned this often, so the quote follows the pool price. */
+    static final long RESCAN_MS = 15_000L;
+
+    private boolean buy = true, posting, scanned, retryOnScan;
+    private long lastScan, giveUpAt;
+    private BigDecimal pendingIn;
+    private boolean pendingDir;
     private final PoolBook.Listener listener = new PoolBook.Listener() {
         @Override public void onPools(List<Pool> all) {
-            if (posting) return;
             pools.clear();
             for (Pool p : all) if (p.tok != null && p.tok.equalsIgnoreCase(Tokens.MXUSD())) pools.add(p);
             scanned = true;
-            quote();
+            if (retryOnScan) { retryOnScan = false; attempt(); } else quote();
         }
-        @Override public void onError(String msg) { scanned = true; }
+        @Override public void onError(String msg) { scanned = true; if (retryOnScan) { retryOnScan = false; attempt(); } }
     };
 
     BasicPools(MainActivity act) {
@@ -97,7 +104,7 @@ final class BasicPools {
     boolean busy() { return posting; }
 
     /** The page came into view: serve the cached scan at once, then rescan (as PandaPools' onShown). */
-    void shown() { if (act.pools() != null) act.pools().requestNow(listener); }
+    void shown() { if (act.pools() != null) { lastScan = System.currentTimeMillis(); act.pools().requestNow(listener); } }
     /** The views are being rebuilt (theme): stop listening so the old page is not kept alive. */
     void close() { if (act.pools() != null) act.pools().unsubscribe(listener); }
 
@@ -111,6 +118,7 @@ final class BasicPools {
 
     void render() {
         Context c = act;
+        if (act.pools() != null && System.currentTimeMillis() - lastScan > RESCAN_MS) { lastScan = System.currentTimeMillis(); act.pools().refresh(); }   // the quote follows the pools
         sideRow.removeAllViews();
         sideRow.addView(BasicView.toggle(c, "Buy MINIMA", "Sell MINIMA", buy ? 0 : 1, true, i -> { buy = i == 0; amount.setText(""); render(); }),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -170,7 +178,7 @@ final class BasicPools {
             }
         }
         ok = ok && !posting;
-        ctaBtn.setText(posting ? "Swapping…" : (buy ? "Buy" : "Sell") + (ok && r != null ? " " + BasicView.amount(buy ? r.totalOut : r.totalIn, 2) : "") + " MINIMA");
+        ctaBtn.setText(posting ? (retryOnScan ? "Pool price moved · re-pricing…" : "Swapping…") : (buy ? "Buy" : "Sell") + (ok && r != null ? " " + BasicView.amount(buy ? r.totalOut : r.totalIn, 2) : "") + " MINIMA");
         ctaBtn.setAlpha(ok ? 1f : 0.45f);
         ctaBtn.setEnabled(ok);
     }
@@ -187,19 +195,37 @@ final class BasicPools {
         LinearLayout box = new LinearLayout(c); box.setOrientation(LinearLayout.VERTICAL);
         int pd = Design.dp(c, 20); box.setPadding(pd, Design.dp(c, 8), pd, Design.dp(c, 4));
         box.addView(row(c, "You pay", pay, Design.TEXT()));
-        box.addView(row(c, "You get", get, Design.IN()));
+        box.addView(row(c, "You get about", get, Design.IN()));
         box.addView(row(c, "Price moves", impact(r).toPlainString() + "%", Design.TEXT()));
         box.addView(row(c, "Time", "about 1 minute", Design.TEXT()));
-        box.addView(BasicView.sub(c, "If a pool changes before your swap lands, it simply doesn't happen and nothing is spent."), Ui.wide(c, 10, 0));
+        box.addView(BasicView.sub(c, "If the pool price moves before your swap goes in, Dexicon re-prices it and swaps at the best price then."), Ui.wide(c, 10, 0));
         act.track(new AlertDialog.Builder(c, Design.dialogTheme()).setTitle(dir ? "Sell MINIMA" : "Buy MINIMA").setView(box)
-                .setPositiveButton("Swap", (d, w) -> swap(r, dir)).setNegativeButton("Cancel", null).show());
+                .setPositiveButton("Swap", (d, w) -> swap(r.totalIn, dir)).setNegativeButton("Cancel", null).show());
     }
 
-    /** PandaPools SwapView.doSwap, with its receipt line — the transaction id stays in the log for Advanced, never shown here. */
-    private void swap(PoolRouter.Route r, boolean dir) {
+    /** Owner (2 Dec 2026): a moved pool is not a reason to stop. Only a failure that proves nothing went out is retried. */
+    static boolean repriceable(String m) {
+        if (m == null || com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(m)) return false;
+        String l = m.toLowerCase(java.util.Locale.ROOT);
+        return l.contains("nothing was signed") || l.contains("nothing was posted") || l.contains("nothing was broadcast")
+                || l.contains("already in another queued transaction") || l.startsWith("node rejected txnpost");
+    }
+
+    /** PandaPools SwapView.doSwap, with its receipt line — the transaction id stays in the log for Advanced, never shown here.
+     *  The amount you pay is kept; the route is worked out again on the pools as they are now, each time it is sent. */
+    private void swap(BigDecimal in, boolean dir) {
         if (posting) return;
         if (act.node() == null) { act.toast("The node is not ready yet - try again in a moment"); return; }
-        posting = true; quote();
+        posting = true; pendingIn = in; pendingDir = dir; giveUpAt = System.currentTimeMillis() + REPRICE_FOR_MS;
+        quote();
+        attempt();
+    }
+
+    private void attempt() {
+        if (!posting) return;
+        final boolean dir = pendingDir;
+        final PoolRouter.Route r = pools.isEmpty() ? null : PoolRouter.route(new ArrayList<>(pools), dir, pendingIn);
+        if (r == null || !r.ok) { retry("the pools could not take it just now"); return; }
         final String summary = "−" + r.totalIn.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MINIMA" : " MxUSD")
                 + "  ·  +" + r.totalOut.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MxUSD" : " MINIMA");
         new PoolTxn(act.node()).swap(r, dir, new PoolTxn.Result() {
@@ -212,19 +238,32 @@ final class BasicPools {
                 });
             }
             @Override public void onFailed(String message) {
-                ActivityLog.recordFailed(act, ActivityLog.SWAP, summary, message);
                 act.runOnUiThread(() -> {
-                    posting = false; quote();
-                    boolean unsure = com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(message);
-                    act.track(new AlertDialog.Builder(act, Design.dialogTheme())
-                            .setTitle(unsure ? "Not sure it went through" : "The swap didn't go through")
-                            .setMessage(unsure ? "Your node didn't confirm the swap. Check Activity in a minute before trying again."
-                                               : "Nothing was spent. A pool may have changed; try again.")
-                            .setPositiveButton("OK", null).show());
-                    act.repaint();
+                    if (repriceable(message)) { retry(message); return; }
+                    ActivityLog.recordFailed(act, ActivityLog.SWAP, summary, message);
+                    failed(message);
                 });
             }
         });
+    }
+
+    /** The pool moved (or was busy): rescan, re-price, send again, until REPRICE_FOR_MS has passed. */
+    private void retry(String why) {
+        if (System.currentTimeMillis() > giveUpAt) { failed(why); return; }
+        retryOnScan = true;
+        quote();
+        act.uiHandler().postDelayed(() -> { if (act.pools() != null) act.pools().refresh(); else attempt(); }, 4_000);
+    }
+
+    private void failed(String message) {
+        posting = false; retryOnScan = false; quote();
+        boolean unsure = com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(message);
+        act.track(new AlertDialog.Builder(act, Design.dialogTheme())
+                .setTitle(unsure ? "Not sure it went through" : "The swap didn't go through")
+                .setMessage(unsure ? "Your node didn't confirm the swap. Check Activity in a minute before trying again."
+                                   : message + (repriceable(message) ? "\n\nNothing was spent." : ""))
+                .setPositiveButton("OK", null).show());
+        act.repaint();
     }
 
     // ---- small pieces shared with the other Basic pages ----

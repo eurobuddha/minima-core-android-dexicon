@@ -56,7 +56,7 @@ final class BasicActivity {
             for (MyOrder o : act.myOrders()) if (o.live()) out.add(BasicJourney.order(o.side, o.price, o.amount, o.remaining, o.created * 1000));
         } catch (RuntimeException e) { android.util.Log.w("Dexicon", "basic activity: exchange " + e); }
         for (com.eurobuddha.pandapools.ActivityLog.Entry e : com.eurobuddha.pandapools.ActivityLog.recent(act, 30))
-            if (com.eurobuddha.pandapools.ActivityLog.SWAP.equals(e.type)) out.add(BasicJourney.pool(e.display(), e.failed, com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(e.failMsg), e.confirmed(act.chainBlock()), e.ts));
+            if (com.eurobuddha.pandapools.ActivityLog.SWAP.equals(e.type)) out.add(BasicJourney.pool(e.display(), e.failed, com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(e.failMsg), e.confirmed(act.chainBlock()) ? BasicJourney.POOL_CONFIRMS : BasicJourney.depthOf(e.statusText(act.chainBlock())), e.ts));
         out.sort((a, b) -> Long.compare(b.ts, a.ts));
         return out;
     }

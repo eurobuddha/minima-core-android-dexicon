@@ -202,4 +202,28 @@ public class BasicJourneyTest {
         OtcDb.Deal lpSide = deal(OtcDb.ST_PROPOSED, OtcDb.TURN_ME); lpSide.side = OtcOffer.LP_BUYS_MINIMA;
         assertEquals("Sell 1000 MINIMA at 0.04 USDT", BasicJourney.otc(lpSide, "MINIMA").title);
     }
+
+    /** A moved pool is re-priced and sent again; a send that may have gone out never is. */
+    @Test public void onlyProvenUnsentPoolFailuresAreRepriced() {
+        assertTrue(BasicPools.repriceable("An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed."));
+        assertTrue(BasicPools.repriceable("An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted."));
+        assertTrue(BasicPools.repriceable("The pool covenant rejects this transaction. Nothing was posted."));
+        assertTrue(BasicPools.repriceable("Node rejected txnpost: invalid"));
+        assertFalse(BasicPools.repriceable(com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN));
+        assertFalse(BasicPools.repriceable("could not get a payout address"));
+        assertFalse(BasicPools.repriceable(null));
+    }
+
+    /** Owner (2 Dec 2026): a pool swap shows its confirmations in Basic, 1 of 3 … 3 of 3, read from PandaPools' own status line. */
+    @Test public void poolSwapShowsConfirmations() {
+        assertEquals(-1, BasicJourney.depthOf("Checking on-chain…"));
+        assertEquals(1, BasicJourney.depthOf("1 confirmation · on-chain"));
+        assertEquals(2, BasicJourney.depthOf("2 confirmations · on-chain"));
+        assertTrue(BasicJourney.pool("−90 MINIMA  ·  +0.19 MxUSD", false, false, -1, 5L).now.startsWith("0 of 3 confirmations"));
+        assertTrue(BasicJourney.pool("−90 MINIMA  ·  +0.19 MxUSD", false, false, 1, 5L).now.startsWith("1 of 3 confirmations"));
+        assertTrue(BasicJourney.pool("−90 MINIMA  ·  +0.19 MxUSD", false, false, 2, 5L).now.startsWith("2 of 3 confirmations"));
+        BasicJourney.Journey done = BasicJourney.pool("−90 MINIMA  ·  +0.19 MxUSD", false, false, 3, 5L);
+        assertEquals(BasicJourney.End.DONE, done.end);
+        assertTrue(done.endBody, done.endBody.contains("3 of 3 confirmations"));
+    }
 }

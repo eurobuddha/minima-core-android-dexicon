@@ -1433,6 +1433,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     private boolean basicOn() { return BasicView.on(this); }
     BasicAtomix basicAtomix() { return bAtomix; }
     BasicPools basicPools() { return bPools; }
+    Handler uiHandler() { return ui; }
     BasicExchange basicExchange() { return bExchange; }
     BasicActivity basicActivity() { return bActivity; }
 

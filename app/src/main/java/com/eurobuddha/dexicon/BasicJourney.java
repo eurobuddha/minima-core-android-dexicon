@@ -212,6 +212,15 @@ final class BasicJourney {
 
     /** {@code unsure}: the node lost its reply, so the swap may or may not have gone through. */
     static Journey pool(String summary, boolean failed, boolean unsure, boolean confirmed, long ts) {
+        return pool(summary, failed, unsure, confirmed ? POOL_CONFIRMS : -1, ts);
+    }
+
+    /** Confirmations a pool swap waits for (PandaPools' ActivityLog.CONFIRM_BLOCKS). */
+    static final int POOL_CONFIRMS = com.eurobuddha.pandapools.ActivityLog.CONFIRM_BLOCKS;
+
+    /** {@code depth}: the node's confirmations for the swap, -1 before it is seen on chain. Owner (2 Dec 2026): Basic shows them, 1 of 3 … 3 of 3. */
+    static Journey pool(String summary, boolean failed, boolean unsure, int depth, long ts) {
+        boolean confirmed = depth >= POOL_CONFIRMS;
         Journey j = new Journey();
         j.key = "p:" + ts; j.venue = "②"; j.ts = ts;
         String[] p = summary == null ? new String[0] : summary.split("·");
@@ -220,7 +229,8 @@ final class BasicJourney {
         j.title = paid.isEmpty() ? "Pool swap" : buy ? "Buying " + got : "Selling " + paid;
         j.line = paid.isEmpty() ? (summary == null ? "" : summary.trim()) : paid + " → " + got;
         j.steps.add("Your swap is sent");
-        j.steps.add("Settled on Minima");
+        j.steps.add("Confirming on Minima");
+        j.steps.add("Settled");
         if (failed) {
             j.end = End.CALM; j.at = 1;
             j.endTitle = "Didn't go through";
@@ -234,14 +244,24 @@ final class BasicJourney {
             return j;
         }
         if (confirmed) {
-            j.end = End.DONE; j.at = 2;
+            j.end = End.DONE; j.at = 3;
             j.endTitle = paid.isEmpty() ? "Swap done" : (buy ? "Bought " + got : "Sold " + paid);
-            j.endBody = paid.isEmpty() ? "" : (buy ? "Paid " + paid + "." : "Got " + got + ".");
+            j.endBody = (paid.isEmpty() ? "" : (buy ? "Paid " + paid + ". " : "Got " + got + ". ")) + confirms(depth) + ".";
             return j;
         }
-        j.at = 1; j.now = "Waiting for the next Minima block."; j.expect = "About 1 minute";
+        j.at = depth >= 1 ? 2 : 1;
+        j.now = confirms(depth) + (depth >= 1 ? "." : ". Waiting for the first block.");
+        j.expect = depth >= 1 ? "About " + (POOL_CONFIRMS - depth) + " more block" + (POOL_CONFIRMS - depth == 1 ? "" : "s") : "About 1 minute";
         j.safety = "You get exactly the amount shown, or the swap doesn't happen and nothing is spent.";
         return j;
+    }
+
+    static String confirms(int depth) { return Math.min(Math.max(depth, 0), POOL_CONFIRMS) + " of " + POOL_CONFIRMS + " confirmations"; }
+
+    /** The confirmations in PandaPools' own status line ("2 confirmations · on-chain"), -1 when it has none yet. */
+    static int depthOf(String status) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d+) confirmations? · on-chain").matcher(status == null ? "" : status);
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
     }
 
     // ---------------------------------------------------------------- ① private deals (OTC)
