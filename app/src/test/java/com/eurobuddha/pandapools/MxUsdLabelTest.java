@@ -40,4 +40,17 @@ public class MxUsdLabelTest {
         p.tokName = "Gold"; assertEquals("Gold", p.tokenLabel());
         p.tok = Util.MXUSD_TOKENID; p.tokName = "USDT"; assertEquals("MxUSD", p.tokenLabel());
     }
+
+    /** Stored feed events say "USDT": the pool's real token decides, never the stored word (review 2026-12-02). */
+    @Test public void storedFeedLabelFollowsThePoolsToken() {
+        String mxPool = "0x" + new String(new char[64]).replace('\0', 'A'), scamPool = "0x" + new String(new char[64]).replace('\0', 'B');
+        String scamTok = "0x" + new String(new char[64]).replace('\0', 'C');
+        java.util.Map<String, String> poolTok = new java.util.HashMap<>();
+        poolTok.put(mxPool.toLowerCase(), Util.MXUSD_TOKENID); poolTok.put(scamPool.toLowerCase(), scamTok);
+        java.math.BigDecimal one = java.math.BigDecimal.ONE;
+        assertEquals("MxUSD", ActivityView.feedLabel(new GlobalFeed.Event("SWAP", mxPool, "USDT", true, one, one, one, 0L), poolTok));
+        assertEquals(scamTok, ActivityView.feedLabel(new GlobalFeed.Event("SWAP", scamPool, "USDT", true, one, one, one, 0L), poolTok));
+        assertTrue(ActivityView.feedLabel(new GlobalFeed.Event("SWAP", "0xDD", "mxUSDT", true, one, one, one, 0L), poolTok).startsWith("MxUSD (unverified"));
+        assertEquals("Gold", ActivityView.feedLabel(new GlobalFeed.Event("SWAP", scamPool, "Gold", true, one, one, one, 0L), poolTok));
+    }
 }

@@ -56,8 +56,24 @@ public class ActivityView extends BaseView {
 
     // The shared pool scan feeds the global lifecycle feed (creates/swaps/adds/withdrawals) and keeps the
     // known-address set current. GlobalFeed diffs each scan's reserves against the previous one.
+    /** pool address → token id, from the live scan: lets a stored feed label be checked against the pool's real token. */
+    private final java.util.Map<String, String> poolTok = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The name a stored feed event shows. Events stored before the dollar token was named by its id say "USDT": the
+     *  pool's real token decides (MxUSD by id; any other token by its own label, never as MxUSD). A pool this scan has
+     *  not seen keeps a caveat instead of being asserted to be MxUSD. */
+    static String feedLabel(GlobalFeed.Event ev, java.util.Map<String, String> poolTok) {
+        String tl = ev.tokenLabel == null ? "" : ev.tokenLabel;
+        if (!tl.trim().matches("(?i)(mx)?usdt")) return tl;
+        String tok = ev.pool == null ? null : poolTok.get(ev.pool.toLowerCase(java.util.Locale.ROOT));
+        if (tok == null) return "MxUSD (unverified: the pool's token was not identified)";
+        if (Util.isMxUsd(tok)) return "MxUSD";
+        return tok;   // another token that called itself USDT: its whole id, never the dollar token's name
+    }
+
     private final PoolBook.Listener poolListener = new PoolBook.Listener() {
         @Override public void onPools(List<Pool> pools) {
+            for (Pool p : pools) if (p != null && p.address != null && p.tok != null) poolTok.put(p.address.toLowerCase(java.util.Locale.ROOT), p.tok);
             boolean added = addrBook.addAll(pools);
             if (added) addrBook.persist();
             if (publicSync != null) {
@@ -360,7 +376,7 @@ public class ActivityView extends BaseView {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(8), dp(11), dp(8), dp(11));
 
-        String m = trim(ev.minimaAmt), t = trim8(ev.tokenAmt), tl = ev.tokenLabel == null ? "" : (ev.tokenLabel.trim().matches("(?i)(mx)?usdt") ? "MxUSD" : ev.tokenLabel);   // feed events stored before Pool.tokenLabel named the dollar token by id; since then no other token can be stored under that bare name
+        String m = trim(ev.minimaAmt), t = trim8(ev.tokenAmt), tl = feedLabel(ev, poolTok);
         String glyphStr, desc, line2Str;
         int glyphColor;
         String poolTime = ev.pool + "  ·  Observed on this phone " + absolute(ev.ts)
