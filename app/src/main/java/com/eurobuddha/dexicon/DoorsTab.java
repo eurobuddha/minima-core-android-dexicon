@@ -304,7 +304,10 @@ public final class DoorsTab extends LinearLayout {
     private static String eth(BigInteger wei) { return wei == null ? "?" : EthWallet.format(wei, 18, 6); }
 
     /** AtomiX's buy slippage (pref buy_slippage_pct, 0.1–50 %, default 4.2 %) as a fraction. */
-    double slippage() {
+    double slippage() { return slippage(prefs); }
+    /** The same, for BASIC's ① (which has no DoorsTab). */
+    static double slippage(Context c) { return slippage(c.getSharedPreferences("atomix_swap_ui", Context.MODE_PRIVATE)); }
+    private static double slippage(android.content.SharedPreferences prefs) {
         float pct = prefs.getFloat("buy_slippage_pct", 4.2f);
         // via the float's own decimal string: 4.2f is 4.19999980926…, and the plan must use exactly 4.2 %
         return Float.isFinite(pct) && pct >= 0.1f && pct <= 50 ? Double.parseDouble(Float.toString(pct)) / 100.0 : 0.042;

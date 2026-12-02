@@ -126,6 +126,13 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     private String pendingCsv;
     /** One trading app per phone: the gate replaces every trading screen while AtomiX / PandaPools is present. */
     private View chromeRoot;
+    /** BASIC: the simple screens (owner, 2 Dec 2026). Advanced's chrome is always built too, so every field it holds stays live. */
+    private View basicRoot;
+    private BasicView basicView;
+    private BasicAtomix bAtomix;
+    private BasicPools bPools;
+    private BasicExchange bExchange;
+    private BasicActivity bActivity;
     private GateView gate;
     private Boolean gateShown;
     private ActivityResultLauncher<Intent> handover;
@@ -180,7 +187,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
 
     /** Seconds-level clock for live rows ("waiting for the maker (12s)"): the header every second while a trade is
      *  followed, the ACTIVITY tab every 5 s while it is open. Block-level changes arrive via ACTION_CHANGED. */
-    private int liveTicks;
+    private int liveTicks, basicTicks;
     private final Runnable liveTask = new Runnable() {
         @Override public void run() {
             if (FOREGROUND) {
@@ -188,6 +195,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                 followTake();
                 if (run != null && trade != null) trade.paintCtaPublic();
                 if ((tab == TAB_ACTIVITY || tab2 == TAB_ACTIVITY) && ++liveTicks % 5 == 0) activityTab.render();
+                if (basicView != null && basicOn() && ++basicTicks % 5 == 0) basicView.render();   // "waiting… until 14:32" stays current
             }
             ui.postDelayed(this, 1000);
         }
@@ -229,6 +237,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         poolRepo.subscribe((pools, syncing) -> repaint());
         initPools(node);
         chromeRoot = buildChrome();
+        buildBasic();
         selectTab(tab);
         if (getIntent() != null && getIntent().getIntExtra(EXTRA_POOLS_PAGE, -1) >= 0) goToTab(getIntent().getIntExtra(EXTRA_POOLS_PAGE, -1));   // a pool notification
         applyGate();
@@ -247,6 +256,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
 
     /** AtomiX: Back from any other page returns to Swap; from Swap it leaves as usual (the host's default). */
     @Override public boolean back() {
+        if (!Boolean.TRUE.equals(gateShown) && basicView != null && basicOn()) return basicView.back();
         if (!Boolean.TRUE.equals(gateShown) && (tab != TAB_DOORS || tab2 >= 0)) { selectTab(TAB_DOORS); return true; }
         return false;
     }
@@ -522,7 +532,10 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     /** Owner 7 Nov: which liquidity a button uses — FAST (relay orders only) or POOL (on-chain BOOK + pools only). */
     public static final int SRC_FAST = 0, SRC_POOL = 1, SRC_BOTH = 2;
 
-    void placeOrder(boolean buy, BigDecimal price, BigDecimal amount, String shownRoute, int source) {
+    void placeOrder(boolean buy, BigDecimal price, BigDecimal amount, String shownRoute, int source) { placeOrder(buy, price, amount, shownRoute, source, false); }
+
+    /** {@code restConfirmed}: BASIC already asked "Place order?" for a resting order — don't ask a second time. */
+    void placeOrder(boolean buy, BigDecimal price, BigDecimal amount, String shownRoute, int source, boolean restConfirmed) {
         if (gateRefuses()) return;
         if (me == null || engine == null) { toast("Identity not ready — is Dexicon enabled in Minima Core?"); return; }
         if (busy) { toast("A transaction is in progress"); return; }
@@ -546,7 +559,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                 else if (source == SRC_BOTH) toast("FAST and on-chain no longer both cross this price — nothing was traded");
                 else if (d.full != null) confirmComposite(d.full, buy, amount, price, best);
                 else if (source == SRC_POOL) toast("No BOOK or POOL liquidity crosses this price — nothing was traded");
-                else placeFast(buy, price, amount, best);
+                else placeFast(buy, price, amount, best, restConfirmed);
             });
         });
     }
@@ -671,20 +684,23 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     }
 
     /** The FAST path: a crossing fast order is taken at once (one click, no dialog), else the order rests as a fast order. */
-    private void placeFast(boolean buy, BigDecimal price, BigDecimal amount, Envelope best) {
+    private void placeFast(boolean buy, BigDecimal price, BigDecimal amount, Envelope best) { placeFast(buy, price, amount, best, false); }
+    private void placeFast(boolean buy, BigDecimal price, BigDecimal amount, Envelope best, boolean restConfirmed) {
         if (best != null) { executeTake(buy, price, amount); return; }
-        confirm((buy ? "Buy " : "Sell ") + Util.fmt(amount) + " MINIMA @ " + Util.fmt(price) + " MxUSD",
-                "Rests on the relays as your order. Your wallet coins back it; the maker engine co-signs fills while the phone is in your pocket.",
-                () -> {
+        Runnable rest = () -> {
                     if (gateRefuses()) return;
                     if (engine == null) { toast("Not paired — try again once PAIRED"); return; }
                     busy = true; setStage("Publishing order…"); repaint();
                     engine.create(buy ? "buy" : "sell", price.toPlainString(), amount.toPlainString(), (err, o) -> {
                         busy = false;
                         setStage(err != null ? "Order failed: " + err : "Order published — id " + o.orderId);
+                        if (basicOn()) toast(err != null ? "Order failed: " + err : "Order placed. It waits for a match.");   // BASIC shows no stage line
                         repaint();
                     });
-                });
+                };
+        if (restConfirmed) rest.run();
+        else confirm((buy ? "Buy " : "Sell ") + Util.fmt(amount) + " MINIMA @ " + Util.fmt(price) + " MxUSD",
+                "Rests on the relays as your order. Your wallet coins back it; the maker engine co-signs fills while the phone is in your pocket.", rest);
     }
 
     /** PandaDEX MainActivity.confirmComposite: list every BOOK and POOL part, effective and worst price, then DexTxn. */
@@ -977,13 +993,22 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         });
     }
 
-    void cancelOrder(MyOrder o) {
+    void cancelOrder(MyOrder o) { cancelOrder(o, false); }
+
+    /** {@code confirmed}: BASIC already asked (in plain words, without the order id). */
+    void cancelOrder(MyOrder o, boolean confirmed) {
         if (engine == null) { toast(HostMode.text("Not paired yet — enable Dexicon in your node app (Apps), unlock it, then try again", "The node is not ready yet - try again in a moment")); return; }
-        confirm("Cancel order " + o.orderId + "?", (o.side.equals("sell") ? "SELL " : "BUY ") + Util.fmt(Util.dec(o.remaining)) + " MINIMA @ " + o.price, () -> {
+        Runnable go = () -> {
             busy = true; repaint();
             if (engine == null) { busy = false; toast("Not paired — try again once PAIRED"); repaint(); return; }
-            engine.cancel(o.orderId, (err, x) -> { busy = false; setStage(err != null ? "Cancel failed: " + err : "Order cancelled"); repaint(); });
-        });
+            engine.cancel(o.orderId, (err, x) -> {
+                busy = false; setStage(err != null ? "Cancel failed: " + err : "Order cancelled");
+                if (basicOn()) toast(err != null ? "Cancel failed: " + err : "Order cancelled");
+                repaint();
+            });
+        };
+        if (confirmed) go.run();
+        else confirm("Cancel order " + o.orderId + "?", (o.side.equals("sell") ? "SELL " : "BUY ") + Util.fmt(Util.dec(o.remaining)) + " MINIMA @ " + o.price, go);
     }
 
     void editOrder(MyOrder o) {
@@ -1403,6 +1428,68 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                 .setPositiveButton("Confirm", (d, w) -> yes.run()).setNegativeButton("Back", null).show());
     }
 
+    // ---- BASIC (owner, 2 Dec 2026): the simple screens; Advanced (the chrome below) is one switch away ----
+
+    private boolean basicOn() { return BasicView.on(this); }
+    BasicAtomix basicAtomix() { return bAtomix; }
+    BasicPools basicPools() { return bPools; }
+    BasicExchange basicExchange() { return bExchange; }
+    BasicActivity basicActivity() { return bActivity; }
+
+    /** (Re)build the Basic screens — at start and after a theme change (colours are fixed when a view is built). */
+    private void buildBasic() {
+        int at = basicView == null ? BasicView.HOME : basicView.tab();
+        if (bPools != null) bPools.close();
+        bAtomix = new BasicAtomix(this);
+        bPools = new BasicPools(this);
+        bExchange = new BasicExchange(this);
+        bActivity = new BasicActivity(this);
+        basicView = new BasicView(this);
+        basicRoot = basicView.build();
+        if (at != BasicView.HOME) basicView.show(at);
+    }
+
+    /** The screen for the current view. */
+    private View screen() { return basicOn() ? basicRoot : chromeRoot; }
+
+    void setBasic(boolean on) { setBasic(on, -1); }
+
+    /** Switch views; {@code advancedTab} >= 0 opens that Advanced page (Basic's "See full details in Advanced"). */
+    void setBasic(boolean on, int advancedTab) {
+        BasicView.set(this, on);
+        if (!on && advancedTab >= 0) selectTab(advancedTab);
+        if (!Boolean.TRUE.equals(gateShown)) setContentView(screen());
+        if (on) basicView.show(BasicView.HOME);
+        repaint();
+    }
+
+    void toggleTheme() {
+        if (poolsBusy() || (bPools != null && bPools.busy())) { toast("Finish your pool transaction first, then switch theme."); return; }
+        stopCcyGlow(); Design.toggle(this); nightModeFollowsDesign();
+        if (trade != null) trade.close();
+        chromeRoot = buildChrome();
+        buildBasic();
+        if (!Boolean.TRUE.equals(gateShown)) setContentView(screen());
+        showPages(tab, tab2);
+        repaint();
+    }
+
+    /** Home's goals: open a Basic venue, set to buy or sell ({@code buy} null = as it was); {@code otc} = ① Private deals. */
+    void basicGo(int page, Boolean buy, boolean otc) {
+        if (!basicOn()) setBasic(true);
+        if (page == BasicView.ATOMIX) bAtomix.open(buy, otc);
+        else if (page == BasicView.POOLS) bPools.open(buy);
+        else if (page == BasicView.EXCHANGE) bExchange.open(buy);
+        basicView.show(page);
+    }
+
+    /** Basic › Activity: one trade's detail ({@code key}), or the list (null). */
+    void basicShowActivity(String key) {
+        if (!basicOn()) return;
+        if (key != null) bActivity.openDetail(key); else bActivity.back();
+        basicView.show(BasicView.ACTIVITY);
+    }
+
     // ---- chrome ----
 
     private View buildChrome() {
@@ -1426,13 +1513,16 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         TextView logo = new TextView(this);
         logo.setText("◆ DEXICON"); logo.setTextColor(Design.TEXT()); logo.setTypeface(Design.monoBold()); logo.setTextSize(15f);
         header.addView(logo, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mp.rightMargin = Design.dp(this, 6);
+        header.addView(BasicView.modeSwitch(this, this, false), mp);
         TextView verPill = Design.pill(this, "v" + BuildConfig.VERSION_NAME, Design.SURFACE2(), Design.DIM2());
         LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         vp.rightMargin = Design.dp(this, 6);
         header.addView(verPill, vp);
         TextView themePill = Design.pill(this, Design.isDark() ? "☀" : "☾", Design.SURFACE2(), Design.DIM());
         themePill.setMinWidth(Design.dp(this, 48)); themePill.setMinHeight(Design.dp(this, 48));
-        themePill.setOnClickListener(v -> { if (poolsBusy()) { toast("Finish your pool transaction first, then switch theme."); return; } stopCcyGlow(); Design.toggle(this); nightModeFollowsDesign(); if (trade != null) trade.close(); chromeRoot = buildChrome(); setContentView(chromeRoot); showPages(tab, tab2); });
+        themePill.setOnClickListener(v -> toggleTheme());
         Design.pressable(themePill);
         header.addView(themePill);
         Runnable leave = HostMode.exit();
@@ -1761,6 +1851,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
 
     public void repaint() {
         if (closed || trade == null) return;
+        if (basicView != null && basicOn()) basicView.render();
         repaintHeader();
         render(tab);
         if (tab2 >= 0) render(tab2);
@@ -1868,7 +1959,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         } else if (!Boolean.FALSE.equals(gateShown)) {
             boolean lifted = Boolean.TRUE.equals(gateShown);
             gate = null; gateShown = false;
-            setContentView(chromeRoot);
+            setContentView(screen());
             startCcyGlow();
             repaint();
             if (lifted) offerAccount();   // the other app is gone: the Trading Account can be set up now

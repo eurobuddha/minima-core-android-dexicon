@@ -21,10 +21,13 @@ public class DoorsTabSmokeTest {
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) { TextView t = find(((ViewGroup) v).getChildAt(i), text); if (t != null) return t; }
         return null;
     }
-    /** The trading screens, as on a phone whose node's MiniHub has been read once and held neither app. */
-    static MainActivity launch() {
+    /** The trading screens (Advanced), as on a phone whose node's MiniHub has been read once and held neither app. */
+    static MainActivity launch() { return launch(false); }
+    /** {@code basic}: the Basic view, as a fresh install opens. */
+    static MainActivity launch(boolean basic) {
         com.eurobuddha.pandapools.DexiconPools.custodyExecutorForTest(Runnable::run);   // the background custody read, inline
         TradingGate.record(org.robolectric.RuntimeEnvironment.getApplication(), new org.json.JSONArray());
+        BasicView.set(org.robolectric.RuntimeEnvironment.getApplication(), basic);
         return org.robolectric.Robolectric.buildActivity(DexiconActivity.class).setup().get().screen();
     }
     static String room(int r) { return MainActivity.ROOMS[r]; }
