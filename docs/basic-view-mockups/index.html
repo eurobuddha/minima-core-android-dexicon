@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dexicon · Basic view mockups</title>
+<style>
+@font-face { font-family: Inter; src: url(fonts/inter_var.ttf) format("truetype"); font-weight: 100 900; }
+@font-face { font-family: JBMono; src: url(fonts/jetbrains_mono_var.ttf) format("truetype"); font-weight: 100 800; }
+
+/* Design.java tokens: Onyx (default) and Daylight */
+:root {
+  --bg:#0B0D12; --surface:#12151C; --surface2:#1B1F28; --border:rgba(255,255,255,.07); --text:#EEF0F4;
+  --dim:#8B909C; --dim2:#6F7583; --accent:#F7931A; --grad:#FFAB3D; --accent-soft:rgba(247,147,26,.16);
+  --on-accent:#0B0D12; --in:#3FD0A2; --in-soft:rgba(63,208,162,.14); --red:#FF5C5C; --red-soft:rgba(255,92,92,.12);
+  --scrim:rgba(4,5,8,.62); --page:#050609; --page-ink:#EEF0F4; --page-dim:#8B909C; --shadow:0 24px 60px -20px rgba(0,0,0,.7);
+}
+body.daylight {
+  --bg:#F3F4F7; --surface:#FFFFFF; --surface2:#EDEEF2; --border:#E6E8EE; --text:#181B22;
+  --dim:#666C79; --dim2:#8F95A1; --accent-soft:rgba(247,147,26,.13); --on-accent:#201400;
+  --in:#12A97E; --in-soft:rgba(18,169,126,.11); --red:#E5484D; --red-soft:rgba(229,72,77,.09);
+  --scrim:rgba(20,22,28,.38); --page:#E7E9EE; --page-ink:#181B22; --page-dim:#5C6270; --shadow:0 24px 60px -24px rgba(30,35,50,.35);
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+html { -webkit-font-smoothing:antialiased; }
+body { font-family:Inter, system-ui, sans-serif; background:var(--page); color:var(--page-ink); transition:background .4s; }
+::selection { background:var(--accent); color:var(--on-accent); }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:6px; }
+.num { font-variant-numeric:tabular-nums; }
+
+/* ---------- page chrome ---------- */
+.top { position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:24px; padding:18px 40px;
+  background:color-mix(in srgb, var(--page) 86%, transparent); backdrop-filter:blur(14px); border-bottom:1px solid var(--border); }
+.top h1 { font-size:17px; font-weight:650; letter-spacing:-.01em; }
+.top h1 b { color:var(--accent); }
+.top p { color:var(--page-dim); font-size:13px; }
+.top .grow { flex:1; }
+.seg { display:inline-flex; background:var(--surface2); border:1px solid var(--border); border-radius:999px; padding:3px; }
+.seg button { padding:7px 14px; border-radius:999px; font-size:13px; font-weight:560; color:var(--dim); }
+.seg button.on { background:var(--surface); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.25); }
+.play { display:inline-flex; align-items:center; gap:8px; padding:9px 16px; border-radius:999px; font-weight:620; font-size:13px;
+  background:linear-gradient(180deg,var(--grad),var(--accent)); color:var(--on-accent); }
+main { padding:12px 40px 80px; }
+section.group { margin-top:44px; }
+section.group > h2 { font-size:26px; font-weight:680; letter-spacing:-.02em; }
+section.group > p { color:var(--page-dim); margin:6px 0 26px; max-width:70ch; font-size:15px; line-height:1.5; }
+.row { display:flex; flex-wrap:wrap; gap:40px 34px; align-items:flex-start; }
+figure.shot { width:360px; }
+figcaption { margin-top:14px; font-size:13.5px; line-height:1.45; color:var(--page-dim); }
+figcaption b { display:block; color:var(--page-ink); font-size:14.5px; font-weight:640; margin-bottom:2px; }
+
+/* ---------- phone ---------- */
+.phone { position:relative; width:360px; height:800px; border-radius:42px; padding:10px; background:#111318;
+  box-shadow:var(--shadow), inset 0 0 0 1.5px rgba(255,255,255,.08); }
+body.daylight .phone { background:#1B1D22; }
+.screen { position:relative; height:100%; border-radius:33px; overflow:hidden; background:var(--bg); color:var(--text);
+  display:flex; flex-direction:column; transition:background .4s, color .4s; }
+.sbar { display:flex; justify-content:space-between; padding:12px 26px 4px; font-size:12px; font-weight:600; }
+.sbar i { display:inline-flex; gap:5px; align-items:center; }
+.body { flex:1; overflow:hidden; padding:4px 16px 0; display:flex; flex-direction:column; gap:10px; }
+
+/* app header */
+.hdr { display:flex; align-items:center; gap:10px; padding:8px 16px 10px; border-bottom:1px solid var(--border); }
+.logo { font-weight:760; letter-spacing:.08em; font-size:13px; display:flex; align-items:center; gap:7px; }
+.logo svg { color:var(--accent); }
+.hdr .grow { flex:1; }
+.vt { display:inline-flex; background:var(--surface2); border-radius:999px; padding:2px; font-size:11.5px; font-weight:600; }
+.vt span { padding:5px 10px; border-radius:999px; color:var(--dim); }
+.vt span.on { background:var(--accent); color:var(--on-accent); }
+.ibtn { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--surface2); color:var(--dim); }
+
+/* nav */
+.nav { display:grid; grid-template-columns:repeat(5,1fr); border-top:1px solid var(--border); padding:8px 6px 16px; background:var(--surface); }
+.nav div { display:flex; flex-direction:column; align-items:center; gap:4px; font-size:10.5px; font-weight:560; color:var(--dim2); }
+.nav div.on { color:var(--accent); }
+.nav div.on svg { filter:drop-shadow(0 2px 6px rgba(247,147,26,.35)); }
+
+/* type */
+.h { font-size:22px; font-weight:700; letter-spacing:-.02em; line-height:1.15; }
+.sub { color:var(--dim); font-size:13.5px; line-height:1.45; }
+.label { font-size:11px; font-weight:650; letter-spacing:.09em; color:var(--dim2); text-transform:uppercase; }
+.link { color:var(--accent); font-weight:600; font-size:13.5px; display:inline-flex; align-items:center; gap:4px; }
+
+/* surfaces */
+.card { background:var(--surface); border:1px solid var(--border); border-radius:20px; }
+.pad { padding:14px 16px; }
+.live { background:linear-gradient(135deg, var(--accent-soft), transparent 75%), var(--surface); border:1px solid rgba(247,147,26,.28);
+  border-radius:16px; padding:12px 14px; display:flex; align-items:center; gap:12px; }
+.live .t { font-weight:640; font-size:14px; }
+.live .s { color:var(--dim); font-size:12.5px; margin-top:2px; }
+.dots { display:flex; gap:4px; } .dots i { width:7px; height:7px; border-radius:50%; background:var(--surface2); }
+.dots i.d { background:var(--in); } .dots i.a { background:var(--accent); animation:pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow:0 0 0 5px rgba(247,147,26,.18); } }
+
+/* venue choices */
+.venue { display:grid; grid-template-columns:44px 1fr; gap:4px 12px; padding:14px; border-radius:20px; background:var(--surface);
+  border:1px solid var(--border); position:relative; }
+.venue .ic { grid-row:span 3; width:44px; height:44px; border-radius:14px; display:grid; place-items:center; background:var(--surface2); color:var(--accent); }
+.venue .vt2 { font-weight:660; font-size:15.5px; letter-spacing:-.01em; display:flex; gap:8px; align-items:center; }
+.venue .vd { color:var(--dim); font-size:13px; line-height:1.4; }
+.venue .vf { display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:12px; color:var(--dim); }
+.venue .vf .go { color:var(--text); font-weight:620; display:inline-flex; gap:3px; align-items:center; }
+.venue.first { border-color:rgba(247,147,26,.3); }
+.chip { display:inline-flex; align-items:center; gap:5px; }
+.badge { font-size:10px; font-weight:720; letter-spacing:.06em; padding:3px 7px; border-radius:999px; background:var(--in-soft); color:var(--in); }
+.vnum { font-family:JBMono, monospace; font-size:11px; color:var(--accent); font-weight:700; }
+
+/* balances */
+.bal { display:grid; grid-template-columns:1fr 1fr; gap:10px 8px; margin-top:8px; }
+.bal div { display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:600; }
+.bal small { color:var(--dim); font-weight:500; font-size:12px; }
+
+/* coins */
+.coin { width:22px; height:22px; border-radius:50%; display:inline-grid; place-items:center; font-size:11px; font-weight:800; color:#fff; flex:none; }
+.c-min { background:#F7931A; color:#1d1200; } .c-mx { background:#2FBF8F; } .c-usdt { background:#26A17B; } .c-eth { background:#6F7CF3; }
+.cpill { display:inline-flex; align-items:center; gap:7px; padding:6px 10px 6px 6px; border-radius:999px; background:var(--surface2); font-weight:650; font-size:14px; }
+
+/* venue screen */
+.vhead { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+.vhead .h { font-size:20px; display:flex; align-items:center; gap:8px; }
+.tog { display:grid; grid-template-columns:1fr 1fr; background:var(--surface2); border-radius:14px; padding:3px; }
+.tog span { text-align:center; padding:9px; border-radius:11px; font-weight:650; font-size:14px; color:var(--dim); }
+.tog span.buy { background:var(--in); color:#04130d; } .tog span.sell { background:var(--red); color:#1a0505; }
+body.daylight .tog span.buy, body.daylight .tog span.sell { color:#fff; }
+.radios { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--dim); }
+.radios .r { padding:6px 12px; border-radius:999px; border:1px solid var(--border); font-weight:600; color:var(--dim); }
+.radios .r.on { border-color:var(--accent); color:var(--text); background:var(--accent-soft); }
+.trade { background:var(--surface); border:1px solid var(--border); border-radius:20px; position:relative; }
+.leg { padding:12px 16px; }
+.leg .l { font-size:12px; color:var(--dim); font-weight:560; }
+.leg .v { display:flex; align-items:center; justify-content:space-between; margin-top:4px; }
+.leg .amt { font-size:30px; font-weight:700; letter-spacing:-.03em; }
+.leg .amt.get { color:var(--in); }
+.leg .meta { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-top:4px; }
+.leg .meta b { color:var(--accent); font-weight:650; }
+.divi { height:1px; background:var(--border); position:relative; margin:0 16px; }
+.divi span { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:30px; height:30px; border-radius:10px;
+  background:var(--surface2); border:3px solid var(--surface); display:grid; place-items:center; color:var(--dim); }
+.explain { font-size:13.5px; line-height:1.5; color:var(--dim); }
+.explain b { color:var(--text); font-weight:620; }
+.checks { display:flex; gap:14px; font-size:12.5px; color:var(--in); font-weight:600; }
+.checks span { display:inline-flex; gap:5px; align-items:center; }
+.cta { margin-top:auto; margin-bottom:12px; display:flex; align-items:center; justify-content:center; gap:8px; height:54px; border-radius:16px;
+  font-size:16px; font-weight:700; letter-spacing:-.01em; color:var(--on-accent); background:linear-gradient(180deg,var(--grad),var(--accent));
+  box-shadow:0 10px 24px -10px rgba(247,147,26,.65), inset 0 1px 0 rgba(255,255,255,.35); }
+.cta.off { background:var(--surface2); color:var(--dim2); box-shadow:none; }
+.ghost { display:flex; align-items:center; justify-content:center; height:44px; border-radius:14px; border:1px solid var(--border); font-weight:650; font-size:14px; }
+
+/* notices */
+.note { display:grid; grid-template-columns:20px 1fr; gap:10px; padding:9px 12px; border-radius:14px; background:var(--surface2); font-size:13px; line-height:1.45; }
+.note svg { margin-top:1px; color:var(--dim); }
+.note.warn { background:var(--red-soft); } .note.warn svg { color:var(--red); }
+.note.amber { background:var(--accent-soft); } .note.amber svg { color:var(--accent); }
+.note .act { display:inline-flex; margin-top:8px; font-weight:650; color:var(--accent); gap:4px; align-items:center; }
+.note b { font-weight:640; }
+
+/* sheet */
+.scrim { position:absolute; inset:0; background:var(--scrim); backdrop-filter:blur(2px); }
+.sheet { position:absolute; left:0; right:0; bottom:0; background:var(--surface); border-radius:26px 26px 33px 33px; padding:10px 18px 18px;
+  box-shadow:0 -20px 50px -20px rgba(0,0,0,.6); display:flex; flex-direction:column; gap:12px; }
+.grab { width:38px; height:4px; border-radius:3px; background:var(--surface2); margin:0 auto 4px; }
+.sh-top { display:flex; justify-content:space-between; align-items:center; color:var(--dim); font-size:12.5px; font-weight:600; }
+.kv { display:flex; justify-content:space-between; font-size:14px; padding:7px 0; border-bottom:1px solid var(--border); }
+.kv span:first-child { color:var(--dim); } .kv span:last-child { font-weight:640; }
+.safe { display:grid; grid-template-columns:22px 1fr; gap:10px; padding:12px 14px; border-radius:14px; background:var(--in-soft); font-size:13px; line-height:1.45; }
+.safe svg { color:var(--in); margin-top:1px; }
+.btns { display:grid; grid-template-columns:1fr 1.6fr; gap:10px; }
+.btns .cta { margin:0; height:50px; font-size:15px; }
+.btns .ghost { height:50px; }
+.opts { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.opt { padding:14px; border-radius:16px; background:var(--surface2); border:1.5px solid transparent; font-weight:640; font-size:14px;
+  display:flex; align-items:center; gap:9px; text-align:left; transition:border-color .2s, background .2s; }
+.opt:hover { border-color:rgba(247,147,26,.45); }
+.opt.on { border-color:var(--accent); background:var(--accent-soft); }
+.opt.wide { grid-column:span 2; justify-content:space-between; }
+.opt small { color:var(--dim); font-weight:520; font-size:12px; display:block; margin-top:2px; }
+
+/* journey */
+.jcard { background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:14px; }
+.jtop { display:flex; justify-content:space-between; align-items:center; }
+.jt { font-weight:650; font-size:14.5px; display:flex; gap:8px; align-items:center; }
+.jstep { font-size:12px; color:var(--dim); font-weight:600; }
+.js { color:var(--dim); font-size:12.5px; margin-top:3px; }
+.bar { height:6px; border-radius:6px; background:var(--surface2); margin:10px 0 8px; overflow:hidden; display:flex; gap:3px; }
+.bar i { flex:1; background:var(--surface2); border-radius:6px; }
+.bar i.d { background:var(--in); } .bar i.a { background:linear-gradient(90deg,var(--accent),var(--grad)); }
+.jnow { font-size:13px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+.jnow span { color:var(--dim); font-weight:500; }
+.done-row { display:grid; grid-template-columns:28px 1fr auto; gap:10px; align-items:center; padding:10px 2px; border-bottom:1px solid var(--border); }
+.done-row .ok { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; background:var(--in-soft); color:var(--in); }
+.done-row .back { background:var(--surface2); color:var(--dim); }
+.done-row b { font-size:13.5px; font-weight:620; display:block; } .done-row small { color:var(--dim); font-size:12px; }
+.done-row .v { font-size:11px; color:var(--dim2); font-family:JBMono, monospace; }
+
+.steps { display:flex; flex-direction:column; }
+.st { display:grid; grid-template-columns:28px 1fr; gap:12px; position:relative; padding-bottom:16px; }
+.st:not(:last-child)::before { content:""; position:absolute; left:13px; top:28px; bottom:0; width:2px; background:var(--surface2); }
+.st.d:not(:last-child)::before { background:var(--in); }
+.st .dot { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; background:var(--surface2); color:var(--dim2); font-size:12px; font-weight:700; transition:all .5s cubic-bezier(.16,1,.3,1); }
+.st.d .dot { background:var(--in); color:#04130d; }
+.st.a .dot { background:var(--accent); color:var(--on-accent); box-shadow:0 0 0 6px var(--accent-soft); }
+.st .tt { font-weight:640; font-size:14.5px; padding-top:4px; transition:color .4s; }
+.st:not(.d):not(.a) .tt { color:var(--dim); font-weight:560; }
+.st .dd { color:var(--dim); font-size:12.5px; line-height:1.45; margin-top:3px; }
+.st.a .dd { color:var(--text); }
+.hero-end { text-align:center; padding:18px 10px 6px; }
+.hero-end .big { width:64px; height:64px; border-radius:50%; margin:0 auto 12px; display:grid; place-items:center; }
+.endcard { border-radius:18px; padding:14px; display:grid; grid-template-columns:36px 1fr; gap:12px; }
+.endcard .e { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; }
+.endcard b { font-size:14.5px; display:block; margin-bottom:3px; } .endcard p { font-size:13px; line-height:1.45; color:var(--dim); }
+
+.orders .o { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border); font-size:13.5px; }
+.orders .o small { color:var(--dim); display:block; font-size:12px; margin-top:2px; }
+.orders .x { font-size:12.5px; font-weight:650; color:var(--dim); padding:6px 10px; border-radius:10px; background:var(--surface2); }
+.pricechips { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
+.pricechips span { font-size:12px; font-weight:620; padding:6px 10px; border-radius:999px; background:var(--surface2); color:var(--dim); }
+.pricechips span.on { background:var(--accent-soft); color:var(--accent); }
+.addr { font-family:JBMono, monospace; font-size:13px; line-height:1.5; word-break:break-all; padding:12px; border-radius:12px; background:var(--surface2); }
+.qr { width:112px; height:112px; border-radius:14px; background:#fff; padding:8px; flex:none; }
+.adv { opacity:.55; filter:saturate(.7); }
+.advrow { display:flex; gap:6px; } .advrow span { flex:1; height:30px; border-radius:10px; background:var(--surface2); }
+.advrow span.o { background:var(--accent); }
+.skel { height:12px; border-radius:6px; background:var(--surface2); }
+.stamp { position:absolute; top:58px; right:16px; font-size:10px; font-weight:700; letter-spacing:.08em; color:var(--dim2); }
+
+/* v2 additions */
+.body > * { flex-shrink:0; }
+.vhead .link { white-space:nowrap; } .vhead .sub { max-width:200px; }
+.secnav { display:flex; gap:4px; flex-wrap:wrap; }
+.secnav a { color:var(--page-dim); text-decoration:none; font-size:13px; font-weight:600; padding:7px 11px; border-radius:999px; }
+.secnav a:hover { color:var(--page-ink); background:var(--surface2); }
+section.group { scroll-margin-top:90px; }
+.intents { background:var(--surface); border:1px solid var(--border); border-radius:20px; overflow:hidden; }
+.irow { display:grid; grid-template-columns:30px 1fr 16px; gap:12px; align-items:center; padding:13px 14px; border-bottom:1px solid var(--border); }
+.irow:last-child { border-bottom:0; }
+.irow .coin { width:30px; height:30px; font-size:14px; }
+.irow b { font-size:15.5px; font-weight:660; letter-spacing:-.01em; display:block; }
+.irow small { color:var(--dim); font-size:12.5px; }
+.irow .ich { color:var(--dim2); }
+.venues { display:flex; flex-direction:column; gap:2px; }
+.vrow { display:grid; grid-template-columns:20px 1fr 16px; gap:10px; align-items:center; padding:5px 4px; color:var(--dim2); }
+.vrow b { color:var(--text); font-size:14px; font-weight:640; }
+.vrow small { display:block; color:var(--dim); font-size:12px; margin-top:1px; }
+.vrow .badge { margin-left:6px; }
+.route { display:flex; flex-direction:column; }
+.rstep { display:grid; grid-template-columns:30px 1fr; gap:12px; position:relative; padding-bottom:16px; }
+.rstep:not(:last-child)::before { content:""; position:absolute; left:14px; top:30px; bottom:2px; width:2px; background:var(--surface2); }
+.rstep.d:not(:last-child)::before { background:var(--in); }
+.rdot { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--surface2); color:var(--dim); font-weight:700; font-size:13px; }
+.rstep.a .rdot { background:var(--accent); color:var(--on-accent); box-shadow:0 0 0 6px var(--accent-soft); }
+.rstep.d .rdot { background:var(--in); color:#04130d; }
+.rt { font-weight:650; font-size:15px; padding-top:4px; }
+.rstep:not(.a):not(.d) .rt { color:var(--dim); }
+.rd { color:var(--dim); font-size:12.5px; margin-top:3px; line-height:1.4; }
+.rtime { color:var(--dim2); font-size:12px; margin-top:4px; display:flex; gap:5px; align-items:center; }
+.subtabs { display:flex; gap:18px; border-bottom:1px solid var(--border); }
+.subtabs span { padding:8px 0 10px; font-size:13.5px; font-weight:620; color:var(--dim); border-bottom:2px solid transparent; margin-bottom:-1px; }
+.subtabs span.on { color:var(--text); border-color:var(--accent); }
+.prov { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border-radius:16px; background:var(--surface); border:1px solid var(--border); }
+.prov b { font-size:14.5px; font-weight:640; } .prov small { display:block; color:var(--dim); font-size:12px; margin-top:2px; }
+.pbtns { display:flex; gap:6px; flex-wrap:wrap; }
+.pb { font-size:12.5px; font-weight:650; padding:8px 12px; border-radius:11px; background:var(--surface2); }
+.pb.buy { background:var(--accent); color:var(--on-accent); }
+.opts.one { grid-template-columns:1fr; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div><h1><b>◆</b> Dexicon · Basic view</h1><p>Mockups for review. Nothing here is built yet; numbers are examples.</p></div>
+  <nav class="secnav"><a href="#start">Start</a><a href="#atomix">① AtomiX</a><a href="#pools">② Pools</a><a href="#exchange">③ Exchange</a><a href="#progress">Progress</a><a href="#more">More</a></nav>
+  <div class="grow"></div>
+  <div class="seg" role="group" aria-label="Theme"><button class="on" data-theme="onyx">Onyx</button><button data-theme="daylight">Daylight</button></div>
+  <button class="play" id="playBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12.5-7.5z"/></svg>Play a swap</button>
+</header>
+<main id="main"></main>
+
+<script>
+/* ---------- icons (one stroke family) ---------- */
+const I = (d, s=18, w=1.8) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ic = {
+  diamond: I('<path d="M12 2.5 21.5 12 12 21.5 2.5 12z" fill="currentColor" stroke="none"/>', 12),
+  home: I('<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/>', 20),
+  atomix: I('<path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/>', 20),
+  pools: I('<path d="M12 3.5s-6 6.4-6 10.6a6 6 0 0 0 12 0c0-4.2-6-10.6-6-10.6z"/><path d="M9.2 14.6a2.8 2.8 0 0 0 2.8 2.6"/>', 20),
+  exchange: I('<path d="M4 19V5"/><path d="M4 19h16"/><path d="m7.5 14 3.5-4 3 2.5 5-6"/><path d="M15.5 6.5h3.5V10"/>', 20),
+  activity: I('<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".6" fill="currentColor"/><circle cx="4" cy="12" r=".6" fill="currentColor"/><circle cx="4" cy="18" r=".6" fill="currentColor"/>', 20),
+  moon: I('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>', 15),
+  chev: I('<path d="m9 6 6 6-6 6"/>', 15, 2.2),
+  back: I('<path d="m15 6-6 6 6 6"/>', 18, 2.2),
+  down: I('<path d="M12 5v14M6 13l6 6 6-6"/>', 15, 2.2),
+  flip: I('<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>', 16),
+  check: I('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 15, 2.4),
+  clock: I('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 13),
+  shield: I('<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/><path d="m8.8 12.2 2.3 2.3 4.4-4.6"/>', 18),
+  info: I('<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/>', 18),
+  alert: I('<path d="M12 3.8 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.1"/>', 18),
+  bolt: I('<path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12z"/>', 18),
+  undo: I('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 16),
+  x: I('<path d="M6 6l12 12M18 6 6 18"/>', 18, 2),
+  copy: I('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>', 16),
+  plus: I('<path d="M12 5v14M5 12h14"/>', 15, 2.2),
+  wifi: I('<path d="M2.5 9a14 14 0 0 1 19 0M6 12.5a9 9 0 0 1 12 0M9.5 16a4 4 0 0 1 5 0"/>', 13, 2.2),
+};
+const coin = { MINIMA:'<span class="coin c-min">M</span>', MxUSD:'<span class="coin c-mx">$</span>', USDT:'<span class="coin c-usdt">₮</span>', ETH:'<span class="coin c-eth">Ξ</span>' };
+
+/* ---------- shared chrome ---------- */
+const sbar = `<div class="sbar"><span>9:41</span><i>${ic.wifi}<svg width="22" height="11" viewBox="0 0 22 11"><rect x=".5" y=".5" width="19" height="10" rx="3" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="13" height="7" rx="1.6" fill="currentColor"/><rect x="20" y="3.5" width="1.5" height="4" rx=".7" fill="currentColor" opacity=".5"/></svg></i></div>`;
+const hdr = (adv=false) => `<div class="hdr"><div class="logo">${ic.diamond} DEXICON</div><div class="grow"></div>
+  <div class="vt"><span class="${adv?'':'on'}">Basic</span><span class="${adv?'on':''}">Advanced</span></div><div class="ibtn">${ic.moon}</div></div>`;
+const nav = (on) => `<div class="nav">${[['home','Home'],['atomix','AtomiX'],['pools','Pools'],['exchange','Exchange'],['activity','Activity']]
+  .map(([k,n])=>`<div class="${k===on?'on':''}">${ic[k]}${n}</div>`).join('')}</div>`;
+const phone = (inner, {nav:n='home', id='', header=true, adv=false}={}) =>
+  `<div class="phone"><div class="screen" ${id?`id="${id}"`:''}>${sbar}${header?hdr(adv):''}${inner}${n?nav(n):''}</div></div>`;
+const shot = (title, note, html) => `<figure class="shot">${html}<figcaption><b>${title}</b>${note}</figcaption></figure>`;
+const group = (title, intro, shots, id='') => `<section class="group" id="${id}"><h2>${title}</h2><p>${intro}</p><div class="row">${shots.join('')}</div></section>`;
+
+/* ---------- reusable pieces ---------- */
+const liveStrip = `<div class="live"><div style="flex:1"><div class="t">Buying MINIMA with USDT</div><div class="s">Waiting for the seller · ~3 min</div></div><div class="dots"><i class="d"></i><i class="a"></i><i></i><i></i></div><span style="color:var(--dim)">${ic.chev}</span></div>`;
+const venueHead = (n, name, sub, extra='') => `<div class="vhead"><div><div class="h"><span class="vnum">${n}</span>${name}${extra}</div><div class="sub" style="margin-top:3px">${sub}</div></div><span class="link" style="margin-top:4px">How it works</span></div>`;
+const tog = (buy=true) => `<div class="tog"><span class="${buy?'buy':''}">Buy</span><span class="${buy?'':'sell'}">Sell</span></div>`;
+const trade = (payAmt, payCoin, payMeta, getAmt, getCoin, getMeta, {flip=false, approx=true}={}) => `<div class="trade">
+  <div class="leg"><div class="l">You pay</div><div class="v"><span class="amt num">${payAmt}</span><span class="cpill">${coin[payCoin]}${payCoin}</span></div><div class="meta"><span class="num">${payMeta}</span><b>Max</b></div></div>
+  <div class="divi"><span>${flip?ic.flip:ic.down}</span></div>
+  <div class="leg"><div class="l">${approx?'You get about':'You get'}</div><div class="v"><span class="amt get num">${getAmt}</span><span class="cpill">${coin[getCoin]}${getCoin}</span></div><div class="meta"><span class="num">${getMeta}</span></div></div></div>`;
+
+/* ---------- screens ---------- */
+const S = {};
+const liveRoute = `<div class="live"><div style="flex:1"><div class="t">Getting MxUSD with USDT</div><div class="s">Waiting for the provider · ~3 min</div></div><div class="dots"><i class="d"></i><i class="a"></i><i></i><i></i></div><span style="color:var(--dim)">${ic.chev}</span></div>`;
+
+/* A · Home */
+const intentRow = (icon, t, s) => `<div class="irow"><span class="iic">${icon}</span><div><b>${t}</b><small>${s}</small></div><span class="ich">${ic.chev}</span></div>`;
+const homeBody = (live=true) => `<div class="body" style="gap:8px">
+  ${live ? liveRoute : ''}
+  <div class="h" style="margin-top:2px">What would you like to do?</div>
+  <div class="intents">
+    ${intentRow(coin.MxUSD,'Get MxUSD with USDT','From Ethereum, or cash out')}
+    ${intentRow(coin.MINIMA,'Buy or sell MINIMA for MxUSD',"Today's price or your own")}
+    ${intentRow(coin.USDT,'Buy or sell MINIMA with USDT','Private deal (OTC) on AtomiX')}
+  </div>
+  <div class="label" style="margin-top:4px">Or go straight to</div>
+  <div class="venues">
+    <div class="vrow"><span class="vnum">①</span><div><b>AtomiX</b><small>USDT ⇄ MxUSD · direct deals</small></div>${ic.chev}</div>
+    <div class="vrow"><span class="vnum">②</span><div><b>Pools</b> <span class="badge">EASIEST</span><small>MxUSD → MINIMA at today's price</small></div>${ic.chev}</div>
+    <div class="vrow"><span class="vnum">③</span><div><b>Exchange</b><small>MINIMA at your own price</small></div>${ic.chev}</div>
+  </div>
+  <div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><span class="label">You have</span><span class="link">${ic.plus} Add funds</span></div>
+    <div class="bal num"><div>${coin.MINIMA}12,480 <small>MINIMA</small></div><div>${coin.MxUSD}310.20 <small>MxUSD</small></div>
+    <div>${coin.USDT}50.00 <small>USDT</small></div><div>${coin.ETH}0.004 <small>ETH · fees</small></div></div></div>
+</div>`;
+S.home = phone(homeBody(true), {nav:'home'});
+S.guide = phone(`<div class="adv" style="flex:1">${homeBody(false)}</div><div class="scrim"></div><div class="sheet" id="helpSheet"></div>`, {nav:''});
+
+/* R · Route plans */
+const routeStep = (n, venue, state, title, detail, time) => `<div class="rstep ${state}"><span class="rdot">${state==='d'?ic.check:n}</span>
+  <div><div class="rt">${title}</div><div class="rd"><span class="vnum">${venue}</span> ${detail}</div><div class="rtime">${ic.clock} ${time}</div></div></div>`;
+S.route = phone(`<div class="body">
+  <div style="display:flex;align-items:center;gap:8px;color:var(--dim)">${ic.back}<span style="font-size:13px;font-weight:600">Home</span></div>
+  <div><div class="h">Buy MINIMA with USDT</div><div class="sub" style="margin-top:4px">At today's price · 2 steps · about 12 min</div></div>
+  <div class="card pad"><div class="l" style="font-size:12px;color:var(--dim)">You spend</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span class="amt num" style="font-size:30px;font-weight:700">50.00</span><span class="cpill">${coin.USDT}USDT</span></div>
+    <div class="meta" style="font-size:12px;color:var(--dim);margin-top:4px">Available 50.00 on Ethereum</div></div>
+  <div class="route">
+    ${routeStep(1,'①','a','Turn your USDT into MxUSD','AtomiX · 50 USDT → about 49.85 MxUSD','about 10 min')}
+    ${routeStep(2,'②','','Buy MINIMA with your MxUSD','Pools · about 1,195 MINIMA at today\'s price','about 1 min')}
+  </div>
+  <div class="explain">MINIMA trades against <b>MxUSD</b>, Minima's own dollar. Step 1 brings your dollars over from Ethereum; step 2 buys MINIMA with them. We'll tell you when step 1 is done.</div>
+  <div class="cta">Start step 1 · Get MxUSD</div>
+  <div style="text-align:center;margin:-4px 0 12px"><span class="link" style="font-size:12.5px">Or buy MINIMA directly for USDT in a private deal ${ic.chev}</span></div>
+</div>`, {nav:'home'});
+S.routeNext = phone(`<div class="body">
+  <div style="display:flex;align-items:center;gap:8px;color:var(--dim)">${ic.back}<span style="font-size:13px;font-weight:600">Home</span></div>
+  <div><div class="h">Buy MINIMA with USDT</div><div class="sub" style="margin-top:4px">Step 1 is done. One step to go.</div></div>
+  <div class="endcard" style="background:var(--in-soft)"><span class="e" style="background:var(--in);color:#04130d">${ic.check}</span><div><b>49.85 MxUSD arrived</b><p>It's in your wallet now, ready for step 2.</p></div></div>
+  <div class="route">
+    ${routeStep(1,'①','d','Turned your USDT into MxUSD','AtomiX · 50 USDT → 49.85 MxUSD','done at 13:47')}
+    ${routeStep(2,'②','a','Buy MINIMA with your MxUSD','Pools · about 1,195 MINIMA at today\'s price','about 1 min')}
+  </div>
+  <div class="cta">Continue · Buy MINIMA</div>
+  <div style="text-align:center;margin:-4px 0 12px"><span class="link" style="font-size:12.5px">Prefer your own price? Use ③ Exchange ${ic.chev}</span></div>
+</div>`, {nav:'home'});
+S.routeOwn = phone(`<div class="body">
+  <div style="display:flex;align-items:center;gap:8px;color:var(--dim)">${ic.back}<span style="font-size:13px;font-weight:600">Home</span></div>
+  <div><div class="h">Buy MINIMA with USDT</div><div class="sub" style="margin-top:4px">At your own price · 2 steps</div></div>
+  <div class="route">
+    ${routeStep(1,'①','a','Turn your USDT into MxUSD','AtomiX · 50 USDT → about 49.85 MxUSD','about 10 min')}
+    ${routeStep(2,'③','','Place a buy order at your price','Exchange · it fills when someone sells at your price','when matched')}
+  </div>
+  <div class="explain">Good when you'd rather wait for a better price than today's. Your MxUSD stays yours until the order fills, and you can cancel any time.</div>
+  <div class="cta">Start step 1 · Get MxUSD</div>
+  <div style="text-align:center;margin:-4px 0 12px"><span class="link" style="font-size:12.5px">Want MINIMA for USDT in one go? Private deal ${ic.chev}</span></div>
+</div>`, {nav:'home'});
+
+/* ① AtomiX: USDT ⇄ MxUSD */
+const atomixTabs = (otc=false) => `<div class="subtabs"><span class="${otc?'':'on'}">Swap USDT ⇄ MxUSD</span><span class="${otc?'on':''}">Private deals</span></div>`;
+const atomixBody = (buy, checksHtml, ctaHtml) => `<div class="body">
+  ${venueHead('①','AtomiX','Move dollars between Ethereum and Minima')}
+  ${atomixTabs(false)}
+  <div class="tog"><span class="${buy?'buy':''}">Get MxUSD</span><span class="${buy?'':'sell'}">Cash out</span></div>
+  ${buy ? trade('50.00','USDT','Available 50.00 on Ethereum','49.85','MxUSD','1 USDT ≈ 0.997 MxUSD')
+        : trade('100.00','MxUSD','Available 310.20','99.70','USDT','1 MxUSD ≈ 0.997 USDT on Ethereum')}
+  <div class="explain">${buy
+    ? 'You lock <b>50 USDT</b> on Ethereum. A provider locks <b>49.85 MxUSD</b> for you on Minima, then you collect it. Usually <b>5–15 minutes</b>. If no one locks, your USDT comes back by itself.'
+    : 'You lock <b>100 MxUSD</b>. A provider locks <b>99.70 USDT</b> for you on Ethereum, then you collect it. Usually <b>5–15 minutes</b>. If no one locks, your MxUSD comes back by itself.'}</div>
+  ${checksHtml}
+  ${ctaHtml}
+</div>`;
+S.atomixBuy = phone(atomixBody(true, `<div class="checks"><span>${ic.check} USDT ready</span><span>${ic.check} Ethereum fee ~$0.40</span></div>`, `<div class="cta">Get 49.85 MxUSD</div>`), {nav:'atomix'});
+S.atomixSell = phone(atomixBody(false, `<div class="checks"><span>${ic.check} MxUSD ready</span><span>${ic.check} Ethereum fee ~$0.40</span></div>`, `<div class="cta">Cash out 99.70 USDT</div>`), {nav:'atomix'});
+S.atomixBlocked = phone(atomixBody(true, `<div class="note warn">${ic.alert}<div><b>You need a little ETH</b> (about $0.40) for Ethereum's fee.<br><span class="act">Add ETH ${ic.chev}</span></div></div>`, `<div class="cta off">Get 49.85 MxUSD</div>`), {nav:'atomix'});
+S.atomixNotes = phone(`<div class="body">
+  <div class="h" style="font-size:18px">One line, one action</div>
+  <div class="sub">Only the first thing that stops the swap shows, under the amounts. The button stays dimmed until it's fixed.</div>
+  <div class="note">${ic.info}<div><b>The smallest swap is $1.</b><br>Raise the amount to continue.</div></div>
+  <div class="note amber">${ic.info}<div><b>Your first swap needs a speck of free MINIMA</b> to reach the provider. We've asked for some. Try again in about a minute.</div></div>
+  <div class="note">${ic.info}<div><b>Only 300 MxUSD is on offer right now.</b><br><span class="act">Get 300 instead ${ic.chev}</span></div></div>
+  <div class="note">${ic.info}<div><b>No providers at the moment.</b> We'll keep looking; try again shortly.</div></div>
+  <div class="note warn">${ic.alert}<div><b>Not enough USDT.</b> You have 50.00; this needs 64.20.<br><span class="act">Add funds ${ic.chev}</span></div></div>
+</div>`, {nav:'atomix'});
+S.atomixConfirm = phone(`<div class="adv" style="flex:1">${atomixBody(true,'','')}</div><div class="scrim"></div>
+  <div class="sheet"><div class="grab"></div><div class="h" style="font-size:20px">Confirm your swap</div>
+  <div><div class="kv"><span>You pay</span><span class="num">50.00 USDT</span></div><div class="kv"><span>You get about</span><span class="num" style="color:var(--in)">49.85 MxUSD</span></div>
+  <div class="kv"><span>Ethereum fee</span><span>about $0.40 in ETH</span></div><div class="kv" style="border:0"><span>Time</span><span>usually 5–15 min</span></div></div>
+  <div class="safe">${ic.shield}<div><b>Safe by design.</b> If the provider never locks, your USDT comes back by itself from <b>15:42</b>, app open or not.</div></div>
+  <div class="sub" style="font-size:12.5px">Keep Dexicon's node running until it's done; it finishes the swap for you.</div>
+  <div class="btns"><div class="ghost">Cancel</div><div class="cta">Start swap</div></div></div>`, {nav:''});
+
+/* ① AtomiX: private deals (OTC) */
+S.otcBoard = phone(`<div class="body">
+  ${venueHead('①','AtomiX','Move dollars between Ethereum and Minima')}
+  ${atomixTabs(true)}
+  <div class="explain">Buy or sell <b>MINIMA directly for USDT</b>. You suggest an amount and a price; a provider accepts, makes a counter-offer, or declines. It then settles as the same safe swap.</div>
+  <div class="label">Providers online</div>
+  <div class="prov"><div><b>Provider A</b><small>Sells up to 50,000 MINIMA · buys up to 20,000</small></div><div class="pbtns"><span class="pb buy">Buy</span><span class="pb">Sell</span></div></div>
+  <div class="prov"><div><b>Provider B</b><small>Sells up to 8,000 MINIMA</small></div><div class="pbtns"><span class="pb buy">Buy</span></div></div>
+  <div class="label" style="margin-top:4px">Your deals</div>
+  <div class="jcard"><div class="jtop"><div class="jt">Buy 10,000 MINIMA at $0.0410</div></div>
+    <div class="js">Provider A offered <b style="color:var(--text)">$0.0420</b> instead · your move</div>
+    <div class="pbtns" style="margin-top:10px"><span class="pb buy">Accept $0.0420</span><span class="pb">Counter</span><span class="pb">Decline</span></div></div>
+</div>`, {nav:'atomix'});
+S.otcOffer = phone(`<div class="adv" style="flex:1"><div class="body">${venueHead('①','AtomiX','')}${atomixTabs(true)}</div></div><div class="scrim"></div>
+  <div class="sheet"><div class="grab"></div><div class="h" style="font-size:20px">Buy MINIMA from Provider A</div>
+  <div class="trade"><div class="leg"><div class="l">Amount (up to 50,000)</div><div class="v"><span class="amt num">10,000</span><span class="cpill">${coin.MINIMA}MINIMA</span></div></div>
+  <div class="divi"></div><div class="leg"><div class="l">Your price · USDT per MINIMA</div><div class="v"><span class="amt num" style="font-size:26px">0.0410</span></div>
+  <div class="pricechips"><span class="on">Market 0.0415</span><span>−1%</span><span>−3%</span></div></div></div>
+  <div class="explain">You'd pay <b>410.00 USDT</b>. Nothing moves until you both agree; then it settles like any AtomiX swap, usually within 15 minutes.</div>
+  <div class="btns"><div class="ghost">Cancel</div><div class="cta">Send offer</div></div></div>`, {nav:''});
+
+/* ② Pools */
+const poolsBody = (pay, payCoin, payAvail, get, getCoin, impact, noteHtml, cta) => `<div class="body">
+  ${venueHead('②','Pools','MxUSD → MINIMA at today\'s price',' <span class="badge">EASIEST</span>')}
+  <div class="tog"><span class="${payCoin==='MxUSD'?'buy':''}">Buy MINIMA</span><span class="${payCoin==='MINIMA'?'sell':''}">Sell MINIMA</span></div>
+  ${trade(pay,payCoin,payAvail,get,getCoin,'Guaranteed if it goes through',{approx:false})}
+  <div class="checks" style="color:var(--dim)"><span>Price impact <b style="color:var(--text);margin-left:4px" class="num">${impact}</b></span><span>${ic.clock} about 1 minute</span></div>
+  ${noteHtml}
+  <div class="cta">${cta}</div></div>`;
+S.pools = phone(poolsBody('49.85','MxUSD','Available 49.85','1,195','MINIMA','0.3%', `<div class="explain">If a pool moves before your swap lands, the swap simply doesn't happen and <b>you keep your MxUSD</b>.</div>`, 'Buy 1,195 MINIMA'), {nav:'pools'});
+S.poolsSell = phone(poolsBody('1,000','MINIMA','Available 12,480','41.37','MxUSD','0.4%', `<div class="explain">If a pool moves before your swap lands, the swap simply doesn't happen and <b>you keep your MINIMA</b>.</div>`, 'Sell for 41.37 MxUSD'), {nav:'pools'});
+S.poolsBig = phone(poolsBody('2,500','MxUSD','Available 2,610','57,830','MINIMA','3.8%', `<div class="note amber">${ic.alert}<div><b>Large trade:</b> you'd get 3.8% less than today's price. Try a smaller amount, or name your own price on ③ Exchange.<br><span class="act">Go to Exchange ${ic.chev}</span></div></div>`, 'Buy 57,830 MINIMA'), {nav:'pools'});
+S.poolsConfirm = phone(`<div class="adv" style="flex:1">${poolsBody('49.85','MxUSD','Available 49.85','1,195','MINIMA','0.3%','','Buy 1,195 MINIMA')}</div><div class="scrim"></div>
+  <div class="sheet"><div class="grab"></div><div class="h" style="font-size:20px">Buy 1,195 MINIMA for 49.85 MxUSD?</div>
+  <div class="checks" style="color:var(--dim)"><span>Price impact 0.3%</span><span>${ic.clock} about 1 minute</span></div>
+  <div class="safe">${ic.shield}<div>You get <b>exactly this</b> or the swap doesn't happen. Nothing in between.</div></div>
+  <div class="btns"><div class="ghost">Cancel</div><div class="cta">Buy</div></div></div>`, {nav:''});
+
+/* ③ Exchange */
+const exBody = (crosses, sell=false) => `<div class="body">
+  ${venueHead('③','Exchange','Buy or sell MINIMA at your own price')}
+  ${tog(!sell)}
+  <div class="trade"><div class="leg"><div class="l">Amount</div><div class="v"><span class="amt num">${sell?'5,000':'1,000'}</span><span class="cpill">${coin.MINIMA}MINIMA</span></div></div>
+    <div class="divi"></div>
+    <div class="leg"><div class="l">Your price · MxUSD per MINIMA</div><div class="v"><span class="amt num" style="font-size:26px">${crosses?'0.0417':sell?'0.0440':'0.0402'}</span></div>
+    <div class="pricechips">${sell
+      ? '<span>Market 0.0415</span><span>+1%</span><span>+3%</span><span class="on">+6%</span>'
+      : `<span class="${crosses?'on':''}">Market 0.0415</span><span>−1%</span><span class="${crosses?'':'on'}">−3%</span><span>−5%</span>`}</div></div></div>
+  ${crosses
+    ? `<div class="note amber">${ic.bolt}<div><b>This price fills right away</b>, in about 30 seconds. For today's price the ② Pools are usually easier.</div></div><div class="cta">Buy now · 41.70 MxUSD</div>`
+    : `<div class="explain">${sell
+        ? "You'll sell <b>5,000 MINIMA</b> when someone buys at <b>0.0440 or more</b>, for <b>220.00 MxUSD</b>. Your MINIMA is set aside until then. Cancel any time."
+        : "You'll buy <b>1,000 MINIMA</b> when someone sells at <b>0.0402 or less</b>. <b>40.20 MxUSD</b> is set aside until then. Cancel any time."}</div>
+       <div class="cta" style="margin-top:2px">${sell?'Place sell order · 5,000 MINIMA':'Place buy order · 40.20 MxUSD'}</div>
+       <div class="orders"><div class="label" style="margin-bottom:2px">Your orders</div>
+       <div class="o"><div>Buy 1,000 at 0.0402<small>Waiting for a match</small></div><span class="x">Cancel</span></div>
+       <div class="o" style="border:0"><div>Sell 500 at 0.0450<small>40% filled</small></div><span class="x">Cancel</span></div></div>`}
+</div>`;
+S.exchange = phone(exBody(false), {nav:'exchange'});
+S.exchangeSell = phone(exBody(false, true), {nav:'exchange'});
+S.exchangeNow = phone(exBody(true), {nav:'exchange'});
+S.exchangeConfirm = phone(`<div class="adv" style="flex:1">${exBody(false)}</div><div class="scrim"></div>
+  <div class="sheet"><div class="grab"></div><div class="h" style="font-size:20px">Place a buy order?</div>
+  <div><div class="kv"><span>Buy</span><span class="num">1,000 MINIMA</span></div><div class="kv"><span>At</span><span class="num">0.0402 MxUSD each</span></div><div class="kv" style="border:0"><span>Set aside</span><span class="num">40.20 MxUSD</span></div></div>
+  <div class="sub" style="font-size:13px">It may fill in parts. Cancel any time from <b style="color:var(--text)">Your orders</b>.</div>
+  <div class="btns"><div class="ghost">Cancel</div><div class="cta">Place order</div></div></div>`, {nav:''});
+
+/* Progress */
+S.activity = phone(`<div class="body" style="gap:9px">
+  <div class="h">Activity</div><div class="label">In progress</div>
+  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Getting MxUSD with USDT</div><span class="jstep">2 of 4</span></div>
+    <div class="js num">50 USDT → about 49.85 MxUSD</div><div class="bar"><i class="d"></i><i class="a"></i><i></i><i></i></div>
+    <div class="jnow">Waiting for the provider<span>about 3 min ${ic.chev}</span></div></div>
+  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Getting MxUSD from 3 providers</div><span class="jstep">2 of 3</span></div>
+    <div class="js num">180 of 300 MxUSD collected</div><div class="bar"><i class="d"></i><i class="d"></i><i class="a"></i></div>
+    <div class="jnow">Last provider is locking<span>about 4 min ${ic.chev}</span></div></div>
+  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">③</span>Buy order · waiting for a match</div></div>
+    <div class="js num">1,000 MINIMA at 0.0402 · 0% filled</div></div>
+  <div class="label" style="margin-top:4px">Earlier</div>
+  <div>
+  <div class="done-row"><span class="ok">${ic.check}</span><div><b class="num">Bought 1,195 MINIMA with 49.85 MxUSD</b><small>Today 13:52</small></div><span class="v">②</span></div>
+  <div class="done-row"><span class="ok back">${ic.undo}</span><div><b>Provider didn't lock · 50 USDT returned</b><small>Yesterday 18:04 · nothing was lost</small></div><span class="v">①</span></div>
+  <div class="done-row" style="border:0"><span class="ok">${ic.check}</span><div><b class="num">Sold 500 MINIMA at 0.0450</b><small>Yesterday 11:20</small></div><span class="v">③</span></div></div>
+</div>`, {nav:'activity'});
+S.journey = phone(`<div class="body" id="journeyBody"></div>`, {nav:'activity', id:'journeyScreen'});
+S.endings = phone(`<div class="body" style="gap:10px">
+  <div class="h" style="font-size:18px">How a swap can end</div>
+  <div class="sub">The same detail page, final state. Only "needs you" is red.</div>
+  <div class="endcard" style="background:var(--in-soft)"><span class="e" style="background:var(--in);color:#04130d">${ic.check}</span><div><b>Done</b><p>49.85 MxUSD is in your wallet. Next: buy MINIMA in the Pools.</p></div></div>
+  <div class="endcard" style="background:var(--surface2)"><span class="e" style="background:var(--surface);color:var(--dim)">${ic.undo}</span><div><b>Nothing was lost</b><p>The provider didn't lock in time, so your 50 USDT came back by itself. Try again whenever you like.</p></div></div>
+  <div class="endcard" style="background:var(--surface2)"><span class="e" style="background:var(--surface);color:var(--dim)">${ic.undo}</span><div><b>Didn't go through</b><p>A pool moved before your swap landed. Nothing was spent; your MxUSD is still here.</p></div></div>
+  <div class="endcard" style="background:var(--red-soft)"><span class="e" style="background:var(--red);color:#fff">${ic.alert}</span><div><b>Needs you</b><p>Add a little ETH so we can finish your cash-out. Your swap is safe until 15:41.</p><span class="link" style="margin-top:6px">Add ETH ${ic.chev}</span></div></div>
+</div>`, {nav:'activity'});
+
+/* Everything else */
+S.addFunds = phone(`<div class="body adv"><div class="h">What would you like to do?</div><div class="intents"></div></div><div class="scrim"></div>
+  <div class="sheet"><div class="grab"></div><div class="sh-top"><span class="h" style="font-size:20px;color:var(--text)">Add funds</span><span>${ic.x}</span></div>
+  <div class="seg" style="align-self:flex-start"><button>MINIMA / MxUSD</button><button class="on">USDT / ETH</button></div>
+  <div style="display:flex;gap:14px;align-items:center"><svg class="qr" viewBox="0 0 21 21" shape-rendering="crispEdges"><path fill="#111" d="M0 0h7v7H0zM14 0h7v7h-7zM0 14h7v7H0z"/><path fill="#fff" d="M1 1h5v5H1zM15 1h5v5h-5zM1 15h5v5H1z"/><path fill="#111" d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2zM9 1h1v2H9zM11 2h2v1h-2zM8 4h2v2H8zM11 5h1v3h-1zM9 9h3v1H9zM13 9h2v2h-2zM16 9h1v1h-1zM18 9h2v2h-2zM8 11h1v2H8zM10 12h2v1h-2zM14 12h1v3h-1zM16 13h3v1h-3zM9 15h2v2H9zM12 15h1v1h-1zM8 18h3v1H8zM12 17h2v3h-2zM15 16h1v4h-1zM17 15h1v1h-1zM18 17h2v1h-2zM17 19h3v1h-3zM1 9h2v1H1zM4 9h2v2H4zM0 11h3v1H0zM5 12h1v1H5z"/></svg>
+  <div class="sub" style="font-size:13px">Send <b style="color:var(--text)">USDT</b> and a little <b style="color:var(--text)">ETH</b> (for fees) on Ethereum to this address.</div></div>
+  <div class="addr">0x1234567890abcdef1234567890ABCDEF12345678</div>
+  <div class="sub" style="font-size:12px">Example address. The real one is your Dexicon Ethereum address, always shown in full. Only send on Ethereum mainnet.</div>
+  <div class="cta" style="margin:0;height:48px;font-size:15px">${ic.copy} Copy address</div></div>`, {nav:''});
+S.advanced = phone(`<div class="body"><div class="sub">Advanced is today's app, untouched. The same switch sits in its header, so going back to Basic is one tap.</div>
+  <div class="adv" style="display:flex;flex-direction:column;gap:10px">
+  <div class="advrow"><span class="o"></span><span></span><span></span></div>
+  <div class="card pad" style="display:flex;flex-direction:column;gap:8px"><div class="skel" style="width:60%"></div><div class="skel"></div><div class="skel" style="width:80%"></div><div class="skel" style="width:40%"></div></div>
+  <div class="card pad" style="display:flex;flex-direction:column;gap:8px"><div class="skel" style="width:45%"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:70%"></div><div class="skel"></div></div></div>
+</div>`, {nav:'', adv:true});
+
+/* ---------- page ---------- */
+document.getElementById('main').innerHTML = [
+  group('Start', 'Basic opens by asking what you want, not where to go: get MxUSD with USDT (① AtomiX), buy or sell MINIMA for MxUSD (② Pools at today\'s price, ③ Exchange at yours), or buy or sell MINIMA with USDT in a private deal (① AtomiX OTC).', [
+    shot('A · Home', 'Three plain goals, then the three venues for people who know where they\'re going. Balances and Add funds at the bottom.', S.home),
+    shot('B · The questions (try it)', 'Tap through: pick a goal, then buy or sell and today\'s price or yours. It ends on the right venue.', S.guide),
+  ], 'start'),
+  group('① AtomiX', 'Moves dollars between Ethereum and Minima: USDT ⇄ MxUSD. Private deals for MINIMA straight for USDT live in the second tab.', [
+    shot('C · Get MxUSD', 'USDT in, MxUSD out. One sentence says what happens, how long it takes, and that it comes back if no one locks.', S.atomixBuy),
+    shot('D · Cash out', 'MxUSD back to USDT on Ethereum.', S.atomixSell),
+    shot('E · Something stops the swap', 'The ticks become one plain line with one action, and the button dims.', S.atomixBlocked),
+    shot('E2 · The other blockers', 'Every pre-check the app already does, in plain words.', S.atomixNotes),
+    shot('F · Confirm', 'Exact amounts, the fee, the time, and the safety promise with its real clock time.', S.atomixConfirm),
+    shot('O1 · Private deals', 'MINIMA straight for USDT: providers online, and your deals with Accept / Counter / Decline.', S.otcBoard),
+    shot('O2 · Make an offer', 'Amount and price with one-tap price chips. Nothing moves until both sides agree.', S.otcOffer),
+  ], 'atomix'),
+  group('② Pools', 'The easiest way to buy or sell MINIMA at today\'s price: a guaranteed result, or no swap at all.', [
+    shot('G · Buy MINIMA', 'Pay MxUSD, get MINIMA. Price impact and time on one line.', S.pools),
+    shot('G2 · Sell MINIMA', 'The same page reversed.', S.poolsSell),
+    shot('G3 · Large trade', 'Above 3% price impact: a calm warning and a route to ③ Exchange.', S.poolsBig),
+    shot('H · Confirm', 'Exactly this, or nothing.', S.poolsConfirm),
+  ], 'pools'),
+  group('③ Exchange', 'For buying or selling MINIMA at a different price from today\'s. Pick a price with one tap, or type one.', [
+    shot('I · Buy order', 'Says exactly when it fills and what is set aside. Your open orders sit underneath.', S.exchange),
+    shot('I2 · Sell order', 'The same, selling above today\'s price.', S.exchangeSell),
+    shot('I3 · Price at or past the market', 'Fills now; points to ② Pools as the easier way to trade at today\'s price.', S.exchangeNow),
+    shot('J · Confirm', 'What waits, what is set aside, how to cancel.', S.exchangeConfirm),
+  ], 'exchange'),
+  group('Progress', 'Steps, plain words, and a time to expect. No addresses, transaction IDs or block numbers. Press “Play a swap” at the top to watch L move.', [
+    shot('K · Activity', 'Running first, with the route step and time left; finished below in one line each.', S.activity),
+    shot('L · Swap detail (live)', 'What is happening now, what comes next, and what happens if it goes wrong.', S.journey),
+    shot('L2 · Endings', 'Green when done, calm grey when refunded or not sent, red only when you must act.', S.endings),
+  ], 'progress'),
+  group('Everything else', 'Funding, and the way back to the full app.', [
+    shot('N · Add funds', 'The one place an address appears: always whole, with QR and copy.', S.addFunds),
+    shot('M · Advanced', 'Today\'s app, unchanged, with the Basic | Advanced switch in its header.', S.advanced),
+  ], 'more'),
+].join('');
+
+/* ---------- theme ---------- */
+document.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => {
+  document.body.classList.toggle('daylight', b.dataset.theme === 'daylight');
+  document.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
+});
+
+/* ---------- B: the questions ---------- */
+const G = { goal:null, side:null, when:null };
+function renderGuide() {
+  const el = document.getElementById('helpSheet'); const g = G;
+  const opt = (k, v, label, sub='', c='') => `<button class="opt ${g[k]===v?'on':''}" data-k="${k}" data-v="${v}">${c}<span>${label}${sub?`<small>${sub}</small>`:''}</span></button>`;
+  const top = (label) => `<div class="sh-top">${g.goal?`<button data-back>${ic.back}</button>`:'<span></span>'}<span>${label}</span><span>${ic.x}</span></div>`;
+  const land = (n, venue, title, line, btn) => `${top('')}<div class="h" style="font-size:20px">${title}</div>
+    <div class="route"><div class="rstep a"><span class="rdot">${n}</span><div><div class="rt">${venue}</div><div class="rd">${line}</div></div></div></div>
+    <div class="cta" style="margin:0">${btn}</div>`;
+  let body;
+  if (!g.goal) body = `${top('')}<div class="h" style="font-size:20px">What would you like to do?</div>
+    <div class="opts one">${opt('goal','getmx','Get MxUSD with USDT','Bring dollars over from Ethereum, or cash out',coin.MxUSD)}${opt('goal','mx','Buy or sell MINIMA for MxUSD',"At today's price or your own",coin.MINIMA)}${opt('goal','otc','Buy or sell MINIMA with USDT','A private deal (OTC) on AtomiX',coin.USDT)}</div>`;
+  else if (g.goal === 'getmx') body = land('①','AtomiX','Get MxUSD with USDT','Swap USDT on Ethereum for MxUSD on Minima. Usually 5–15 minutes; if no one locks, your USDT comes back by itself.','Open AtomiX');
+  else if (!g.side) body = `${top(g.goal==='mx'?'Question 1 of 2':'Question 1 of 1')}<div class="h" style="font-size:20px">Buy or sell MINIMA?</div>
+    <div class="opts">${opt('side','buy','Buy MINIMA','',coin.MINIMA)}${opt('side','sell','Sell MINIMA','',coin.MINIMA)}</div>`;
+  else if (g.goal === 'otc') body = land('①','AtomiX · Private deals', `${g.side==='buy'?'Buy':'Sell'} MINIMA with USDT`, `Pick a provider, suggest an amount and a price in USDT, and settle when you both agree.`, 'Open private deals');
+  else if (!g.when) body = `${top('Question 2 of 2')}<div class="h" style="font-size:20px">At what price?</div>
+    <div class="opts one">${opt('when','now',"Today's price",'Fastest · ② Pools, about 1 min')}${opt('when','mine','My own price','Wait for someone to match it · ③ Exchange')}</div>`;
+  else body = g.when === 'now'
+    ? land('②','Pools', `${g.side==='buy'?'Buy':'Sell'} MINIMA at today's price`, `${g.side==='buy'?'Pay MxUSD, get MINIMA':'Pay MINIMA, get MxUSD'}. Guaranteed amount, about 1 minute.`, 'Open Pools')
+    : land('③','Exchange', `${g.side==='buy'?'Buy':'Sell'} MINIMA at your price`, `Set your price; it fills when someone matches it. Cancel any time.`, 'Open Exchange');
+  el.innerHTML = `<div class="grab"></div>${body}`;
+  el.querySelectorAll('.opt').forEach(b => b.onclick = () => { G[b.dataset.k] = b.dataset.v; renderGuide(); });
+  el.querySelectorAll('[data-back]').forEach(b => b.onclick = () => {
+    if (G.when) G.when = null; else if (G.side) G.side = null; else G.goal = null;
+    renderGuide();
+  });
+}
+renderGuide();
+
+/* ---------- L: live journey (route step 1: USDT → MxUSD) ---------- */
+const STEPS = [
+  { t:'Your USDT is locked', d:'13:41 · safe on Ethereum', now:'Locking your USDT on Ethereum. Usually 1–3 min.' },
+  { t:'Waiting for the provider to lock your MxUSD', d:'Usually 2–5 min. They have until 14:41.', now:'Usually 2–5 min. They have until 14:41.' },
+  { t:'Collecting your MxUSD', d:'About 2 min after they lock', now:'Collecting it for you now. About 2 min.' },
+  { t:'Done: MxUSD in your wallet', d:'', now:'' },
+];
+let jAt = 1, jTimer = null;
+function renderJourney() {
+  const body = document.getElementById('journeyBody'); if (!body) return;
+  const done = jAt >= 4;
+  const past = ['13:41 · safe on Ethereum', 'Locked at 13:44', 'Collected at 13:46', '13:47'];
+  const steps = STEPS.map((s, i) => {
+    const cls = done || i < jAt ? 'd' : i === jAt ? 'a' : '';
+    const desc = done || i < jAt ? past[i] : i === jAt ? s.now : s.d;
+    return `<div class="st ${cls}"><span class="dot">${cls==='d'?ic.check:i+1}</span><div><div class="tt">${s.t}</div>${desc?`<div class="dd">${desc}</div>`:''}</div></div>`;
+  }).join('');
+  body.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--dim)">${ic.back}<span style="font-size:13px;font-weight:600">Activity</span></div>
+    <div><div class="h" style="font-size:20px">Getting MxUSD with USDT</div><div class="sub num" style="margin-top:3px"><span class="vnum">①</span> 50 USDT → ${done?'':'about '}49.85 MxUSD</div></div>
+    ${done ? `<div class="endcard" style="background:var(--in-soft)"><span class="e" style="background:var(--in);color:#04130d">${ic.check}</span><div><b>49.85 MxUSD arrived</b><p>Want MINIMA with it? Buy in the Pools at today's price.</p></div></div>` : ''}
+    <div class="steps">${steps}</div>
+    ${done ? `<div class="cta" style="margin-top:0">Buy MINIMA with it</div>` : `<div class="safe">${ic.shield}<div><b>If something goes wrong:</b> if the provider doesn't lock by 14:41, your 50 USDT comes back by itself from 15:41, app open or not.</div></div>
+    <div class="sub" style="font-size:12.5px"><b style="color:var(--text)">Can I close the app?</b> Yes. Keep the node running and Dexicon finishes this.</div>
+    <div style="text-align:right;margin-top:auto;margin-bottom:12px"><span class="link">See full details in Advanced ${ic.chev}</span></div>`}`;
+}
+renderJourney();
+document.getElementById('playBtn').onclick = () => {
+  clearInterval(jTimer); jAt = 0; renderJourney();
+  document.getElementById('journeyScreen').scrollIntoView({ behavior:'smooth', block:'center' });
+  jTimer = setInterval(() => { jAt++; renderJourney(); if (jAt >= 4) clearInterval(jTimer); }, 2200);
+};
+</script>
+</body>
+</html>
