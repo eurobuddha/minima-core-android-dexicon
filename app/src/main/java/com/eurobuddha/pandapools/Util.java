@@ -21,17 +21,54 @@ public final class Util {
     /** The cached display name for a tokenid, or null if we've never resolved one. Minima → "Minima". */
     /** The Minima dollar token. Its on-chain name is "USDT"; it is ALWAYS shown as MxUSD (owner rule). */
     public static final String MXUSD_TOKENID = "0x7D39745FBD29049BE29850B55A18BF550E4D442F930F86266E34193D89042A90";
-    /** Does a token NAME read as the dollar token (USD / USDT / MxUSD / mxUSDT)? Folded first, so look-alikes can't slip
-     *  past: NFKC, invisible format characters and all whitespace removed, Cyrillic/Greek letters that look Latin mapped
-     *  to Latin. Only for naming OTHER tokens (never the MxUSD id, which is decided by id). */
+    // Look-alike letters folded to the Latin letter they imitate (index i of FOLD_FROM -> index i of FOLD_TO).
+    private static final String FOLD_FROM =
+            // Cyrillic: A B C E K M H O P T X S | a e o p c y x s | t m (small-capital shapes)
+            "\u0410\u0412\u0421\u0415\u041A\u041C\u041D\u041E\u0420\u0422\u0425\u0405"
+          + "\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0455\u0442\u043C"
+            // Greek: A B E K M O P T X | u o x
+          + "\u0391\u0392\u0395\u039A\u039C\u039F\u03A1\u03A4\u03A7\u03C5\u03BF\u03C7"
+            // Lisu: U S D T M X
+          + "\uA4F4\uA4E2\uA4D3\uA4D4\uA4DF\uA4EB"
+            // Cherokee: D S T M
+          + "\u13A0\u13DA\u13A2\u13B7"
+            // Armenian: U (capital SEH) u (small SEH) S (capital TIWN)
+          + "\u054D\u057D\u054F"
+            // Komi DE: D d
+          + "\u0500\u0501"
+            // Latin small capitals: u s d t m
+          + "\u1D1C\uA731\u1D05\u1D1B\u1D0D"
+            // Canadian syllabics: U (TE) D (CARRIER PE) X (CHI SIGN)
+          + "\u144C\u15EA\u166D";
+    private static final String FOLD_TO =
+            "ABCEKMHOPTXS" + "aeopcyxstm"
+          + "ABEKMOPTX" + "uox"
+          + "USDTMX"
+          + "DSTM"
+          + "UuS"
+          + "Dd"
+          + "usdtm"
+          + "UDX";
+    // Stripped before matching: every combining mark (after NFD, incl. CGJ U+034F and variation selectors), every
+    // format char (ZWSP, ZWJ, word joiner, soft hyphen, BOM, Mongolian vowel separator, tags), every separator /
+    // whitespace, and the blank-rendering letters: Braille blank U+2800 and the Hangul fillers.
+    private static final String STRIP = "[\\p{M}\\p{Cf}\\p{Z}\\s\\u2800\\u115F\\u1160\\u3164\\uFFA0]";
+
+    /** Does a token NAME read as the dollar token (USD / USDT / MxUSD / mxUSDT, any case)? For naming OTHER tokens only. */
     public static boolean looksLikeDollar(String name) {
         if (name == null) return false;
-        String n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).replaceAll("[\\p{Cf}\\p{Z}\\s\\u2800]", "");
+        String n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC);   // fullwidth, math, circled -> ASCII
+        n = java.text.Normalizer.normalize(n, java.text.Normalizer.Form.NFD).replaceAll(STRIP, "");
         StringBuilder b = new StringBuilder(n.length());
-        String from = "АВСЕКМНОРТХЅаеорсухѕΑΒΕΚΜΟΡΤΧυο", to = "ABCEKMHOPTXSaeopcyxsABEKMOPTXuo";
-        for (int i = 0; i < n.length(); i++) { char c = n.charAt(i); int k = from.indexOf(c); b.append(k >= 0 ? to.charAt(k) : c); }
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            int k = FOLD_FROM.indexOf(c);
+            b.append(k >= 0 ? FOLD_TO.charAt(k) : c);
+        }
         return b.toString().matches("(?i)(mx)?usdt?");
     }
+
+    static int[] foldTablesLength() { return new int[]{ FOLD_FROM.length(), FOLD_TO.length() }; }
 
     public static boolean isMxUsd(String tokenid) { return tokenid != null && MXUSD_TOKENID.equalsIgnoreCase(tokenid); }
 
@@ -63,14 +100,15 @@ public final class Util {
     public static String tokenName(Object token, String tokenid) {
         if (isMinima(tokenid)) return "Minima";
         if (isMxUsd(tokenid)) return "MxUSD";
-        String n = resolveTokenName(token);
+        String n = resolveTokenName(token, tokenid);
         // cache any REAL name we resolve so the history renderer can name this token later
         if (n != null && !n.isEmpty() && !n.equals("Token") && tokenid != null) TOKEN_NAMES.put(tokenid, n);
         return n == null || n.isEmpty() ? "Token" : n;
     }
 
-    private static String resolveTokenName(Object token) {
-        TokenMeta meta = TokenMeta.parse(token, "non-minima");
+    private static String resolveTokenName(Object token, String tokenid) {
+        // the REAL token id (review 2026-12-02): a placeholder here named a look-alike token "non-minima" instead of its id
+        TokenMeta meta = TokenMeta.parse(token, tokenid == null || tokenid.isEmpty() ? "non-minima" : tokenid);
         return meta.ticker.isEmpty() ? meta.name : meta.ticker;
     }
 
