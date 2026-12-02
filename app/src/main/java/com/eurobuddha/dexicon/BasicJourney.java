@@ -66,8 +66,8 @@ final class BasicJourney {
     // ---------------------------------------------------------------- ① AtomiX swaps I started
 
     static String atomixTitle(String sell, String buy) {
-        if ("USDT".equals(sell) && "MxUSD".equals(buy)) return "Getting MxUSD with USDT";
-        if ("MxUSD".equals(sell) && "USDT".equals(buy)) return "Cashing out MxUSD to USDT";
+        if ("USDT".equals(sell) && "MxUSD".equals(buy)) return "Swapping USDT to MxUSD";
+        if ("MxUSD".equals(sell) && "USDT".equals(buy)) return "Swapping MxUSD to USDT";
         if ("USDT".equals(sell)) return "Buying " + buy + " with USDT";
         if ("USDT".equals(buy)) return "Selling " + sell + " for USDT";
         return "Swapping " + sell + " for " + buy;

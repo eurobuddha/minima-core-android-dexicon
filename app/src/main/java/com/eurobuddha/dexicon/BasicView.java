@@ -214,7 +214,7 @@ final class BasicView {
             root.addView(live);
             root.addView(h1(c, "What would you like to do?"), Ui.wide(c, 2, 10));
             LinearLayout goals = card(c, 20, 0);
-            goals.addView(goalRow(c, coin(c, "MxUSD"), "Get MxUSD with USDT", "From Ethereum, or cash out", () -> act.basicGo(ATOMIX, Boolean.TRUE, false)));
+            goals.addView(goalRow(c, coin(c, "MxUSD"), "Swap MxUSD with USDT", "USDT → MxUSD, or MxUSD → USDT", () -> act.basicGo(ATOMIX, Boolean.TRUE, false)));
             goals.addView(divider(c));
             goals.addView(goalRow(c, coin(c, "MINIMA"), "Buy or sell MINIMA for MxUSD", "Today's price or your own", this::askMxUsd));
             goals.addView(divider(c));

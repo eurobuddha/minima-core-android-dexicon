@@ -197,7 +197,7 @@ final class BasicActivity {
             go.setOnClickListener(v -> act.basicGo(BasicView.ATOMIX, null, true));
             root.addView(go, Ui.wide(c, 6, 10));
         }
-        if (j.end == BasicJourney.End.DONE && j.title.startsWith("Getting MxUSD")) {
+        if (j.end == BasicJourney.End.DONE && j.title.startsWith("Swapping USDT to MxUSD")) {
             TextView go = BasicView.cta(c, "Buy MINIMA with it", false);
             go.setOnClickListener(v -> act.basicGo(BasicView.POOLS, true, false));
             root.addView(go, Ui.wide(c, 6, 10));

@@ -167,7 +167,7 @@ final class BasicPools {
             BigDecimal imp = impact(r);
             if (r.totalIn.compareTo(have) > 0) {
                 status.addView(BasicView.note(c, "Not enough " + (buy ? "MxUSD" : "MINIMA") + ". You have " + BasicView.amount(have, 2) + ".",
-                        buy ? "Get MxUSD with USDT" : "Add funds", () -> { if (buy) act.basicGo(BasicView.ATOMIX, true, false); else BasicView.addFunds(act); }, true));
+                        buy ? "Swap MxUSD with USDT" : "Add funds", () -> { if (buy) act.basicGo(BasicView.ATOMIX, true, false); else BasicView.addFunds(act); }, true));
             } else if (imp.compareTo(BIG_IMPACT_PCT) > 0) {
                 ok = true;
                 status.addView(BasicView.note(c, "Big order for the pools: the price moves " + imp.toPlainString() + "%. Setting your own price on ③ Exchange may get you more.",

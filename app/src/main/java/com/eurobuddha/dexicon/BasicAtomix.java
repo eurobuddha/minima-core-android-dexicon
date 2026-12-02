@@ -26,7 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * BASIC › ① AtomiX. Two tabs: "Swap USDT ⇄ MxUSD" (Get MxUSD / Cash out, on AtomiX's MxUSD market) and "Private deals"
+ * BASIC › ① AtomiX. Two tabs: "Swap USDT ⇄ MxUSD" (USDT → MxUSD / MxUSD → USDT, on AtomiX's MxUSD market) and "Private deals"
  * (MINIMA straight for USDT with a provider, on its MINIMA market). Every trade goes through what Advanced's ① calls —
  * {@link DoorPlan#buildSweepPlan}, {@link DoorsTab#fundsCheck}, {@link DoorHost#take}, the OTC controller — unchanged.
  */
@@ -35,7 +35,7 @@ final class BasicAtomix {
     private final DoorHost host;
     private final LinearLayout root, tabs, body;
     private boolean otc;
-    private boolean sell;   // Cash out (MxUSD → USDT)
+    private boolean sell;   // MxUSD → USDT
     // the swap form, built once so a repaint never interrupts typing
     private final LinearLayout swapBox, sideRow, status;
     private final EditText amount;
@@ -152,7 +152,7 @@ final class BasicAtomix {
             } else {
                 body.addView(swapBox);
                 sideRow.removeAllViews();
-                sideRow.addView(BasicView.toggle(c, "Get MxUSD", "Cash out", sell ? 1 : 0, true, i -> { sell = i == 1; amount.setText(""); render(); }),
+                sideRow.addView(BasicView.toggle(c, "USDT → MxUSD", "MxUSD → USDT", sell ? 1 : 0, true, i -> { sell = i == 1; amount.setText(""); render(); }),
                         new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                 setCoin(payCoin, sell ? "MxUSD" : "USDT");
                 setCoin(getCoin, sell ? "USDT" : "MxUSD");
@@ -170,7 +170,7 @@ final class BasicAtomix {
     private java.util.Map<String, com.eurobuddha.atomix.swap.Order> book() { return host.book(TradingContext.MXUSDT); }
     private String me() { return host.myPublicId(TradingContext.MXUSDT); }
 
-    /** The plan for what was typed: Cash out sizes by MxUSD; Get MxUSD by the USDT you pay (as DoorsTab sizes a buy typed in USDT). */
+    /** The plan for what was typed: MxUSD → USDT sizes by MxUSD; USDT → MxUSD by the USDT you pay (as DoorsTab sizes a buy typed in USDT). */
     DoorPlan.Plan plan() {
         String in = amount.getText().toString().trim();
         if (!DoorPlan.positiveSwapAmount(in)) return null;
@@ -222,8 +222,8 @@ final class BasicAtomix {
             if (!v.isEmpty()) status.addView(blocker(v));
             else if (p.partial) {
                 final String instead = trim(sell ? p.filledMinima : p.totalUsdt, 6);
-                status.addView(BasicView.note(c, "Only " + trim(p.filledMinima, 2) + " MxUSD " + (sell ? "can be cashed out" : "is on offer") + " right now.",
-                        (sell ? "Cash out " : "Get ") + trim(sell ? p.totalUsdt : p.filledMinima, 2) + (sell ? " USDT" : " MxUSD") + " instead", () -> amount.setText(instead), false));
+                status.addView(BasicView.note(c, "Only " + trim(p.filledMinima, 2) + " MxUSD " + (sell ? "can be swapped to USDT" : "is on offer") + " right now.",
+                        "Swap for " + trim(sell ? p.totalUsdt : p.filledMinima, 2) + (sell ? " USDT" : " MxUSD") + " instead", () -> amount.setText(instead), false));
             } else {
                 ok = true;
                 BigInteger gas = host.gasReserve((sell ? EthHtlc.GAS_WITHDRAW : EthHtlc.GAS_LOCK).multiply(BigInteger.valueOf(p.legs.size())));
@@ -231,7 +231,7 @@ final class BasicAtomix {
                         12.5f, Design.IN(), Design.sans()));
             }
         }
-        ctaBtn.setText(sell ? "Cash out" + (ok ? " " + trim(p.totalUsdt, 2) + " USDT" : "") : "Get" + (ok ? " " + trim(p.filledMinima, 2) : "") + " MxUSD");
+        ctaBtn.setText(sell ? (ok ? "Swap for " + trim(p.totalUsdt, 2) + " USDT" : "Swap MxUSD → USDT") : (ok ? "Swap for " + trim(p.filledMinima, 2) + " MxUSD" : "Swap USDT → MxUSD"));
         ctaBtn.setAlpha(ok ? 1f : 0.45f);
         ctaBtn.setEnabled(ok);
     }

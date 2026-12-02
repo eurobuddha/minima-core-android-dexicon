@@ -326,7 +326,7 @@ const trade = (payAmt, payCoin, payMeta, getAmt, getCoin, getMeta, {flip=false, 
 
 /* ---------- screens ---------- */
 const S = {};
-const liveRoute = `<div class="live"><div style="flex:1"><div class="t">Getting MxUSD with USDT</div><div class="s">Waiting for the provider · ~3 min</div></div><div class="dots"><i class="d"></i><i class="a"></i><i></i><i></i></div><span style="color:var(--dim)">${ic.chev}</span></div>`;
+const liveRoute = `<div class="live"><div style="flex:1"><div class="t">Swapping USDT to MxUSD</div><div class="s">Waiting for the provider · ~3 min</div></div><div class="dots"><i class="d"></i><i class="a"></i><i></i><i></i></div><span style="color:var(--dim)">${ic.chev}</span></div>`;
 
 /* A · Home */
 const intentRow = (icon, t, s) => `<div class="irow"><span class="iic">${icon}</span><div><b>${t}</b><small>${s}</small></div><span class="ich">${ic.chev}</span></div>`;
@@ -334,7 +334,7 @@ const homeBody = (live=true) => `<div class="body" style="gap:8px">
   ${live ? liveRoute : ''}
   <div class="h" style="margin-top:2px">What would you like to do?</div>
   <div class="intents">
-    ${intentRow(coin.MxUSD,'Get MxUSD with USDT','From Ethereum, or cash out')}
+    ${intentRow(coin.MxUSD,'Swap MxUSD with USDT','USDT → MxUSD, or MxUSD → USDT')}
     ${intentRow(coin.MINIMA,'Buy or sell MINIMA for MxUSD',"Today's price or your own")}
     ${intentRow(coin.USDT,'Buy or sell MINIMA with USDT','Private deal (OTC) on AtomiX')}
   </div>
@@ -365,7 +365,7 @@ S.route = phone(`<div class="body">
     ${routeStep(2,'②','','Buy MINIMA with your MxUSD','Pools · about 1,195 MINIMA at today\'s price','about 1 min')}
   </div>
   <div class="explain">MINIMA trades against <b>MxUSD</b>, Minima's own dollar. Step 1 brings your dollars over from Ethereum; step 2 buys MINIMA with them. We'll tell you when step 1 is done.</div>
-  <div class="cta">Start step 1 · Get MxUSD</div>
+  <div class="cta">Start step 1 · Swap USDT to MxUSD</div>
   <div style="text-align:center;margin:-4px 0 12px"><span class="link" style="font-size:12.5px">Or buy MINIMA directly for USDT in a private deal ${ic.chev}</span></div>
 </div>`, {nav:'home'});
 S.routeNext = phone(`<div class="body">
@@ -387,7 +387,7 @@ S.routeOwn = phone(`<div class="body">
     ${routeStep(2,'③','','Place a buy order at your price','Exchange · it fills when someone sells at your price','when matched')}
   </div>
   <div class="explain">Good when you'd rather wait for a better price than today's. Your MxUSD stays yours until the order fills, and you can cancel any time.</div>
-  <div class="cta">Start step 1 · Get MxUSD</div>
+  <div class="cta">Start step 1 · Swap USDT to MxUSD</div>
   <div style="text-align:center;margin:-4px 0 12px"><span class="link" style="font-size:12.5px">Want MINIMA for USDT in one go? Private deal ${ic.chev}</span></div>
 </div>`, {nav:'home'});
 
@@ -396,7 +396,7 @@ const atomixTabs = (otc=false) => `<div class="subtabs"><span class="${otc?'':'o
 const atomixBody = (buy, checksHtml, ctaHtml) => `<div class="body">
   ${venueHead('①','AtomiX','Move dollars between Ethereum and Minima')}
   ${atomixTabs(false)}
-  <div class="tog"><span class="${buy?'buy':''}">Get MxUSD</span><span class="${buy?'':'sell'}">Cash out</span></div>
+  <div class="tog"><span class="${buy?'buy':''}">USDT → MxUSD</span><span class="${buy?'':'sell'}">MxUSD → USDT</span></div>
   ${buy ? trade('50.00','USDT','Available 50.00 on Ethereum','49.85','MxUSD','1 USDT ≈ 0.997 MxUSD')
         : trade('100.00','MxUSD','Available 310.20','99.70','USDT','1 MxUSD ≈ 0.997 USDT on Ethereum')}
   <div class="explain">${buy
@@ -406,7 +406,7 @@ const atomixBody = (buy, checksHtml, ctaHtml) => `<div class="body">
   ${ctaHtml}
 </div>`;
 S.atomixBuy = phone(atomixBody(true, `<div class="checks"><span>${ic.check} USDT ready</span><span>${ic.check} Ethereum fee ~$0.40</span></div>`, `<div class="cta">Get 49.85 MxUSD</div>`), {nav:'atomix'});
-S.atomixSell = phone(atomixBody(false, `<div class="checks"><span>${ic.check} MxUSD ready</span><span>${ic.check} Ethereum fee ~$0.40</span></div>`, `<div class="cta">Cash out 99.70 USDT</div>`), {nav:'atomix'});
+S.atomixSell = phone(atomixBody(false, `<div class="checks"><span>${ic.check} MxUSD ready</span><span>${ic.check} Ethereum fee ~$0.40</span></div>`, `<div class="cta">Swap for 99.70 USDT</div>`), {nav:'atomix'});
 S.atomixBlocked = phone(atomixBody(true, `<div class="note warn">${ic.alert}<div><b>You need a little ETH</b> (about $0.40) for Ethereum's fee.<br><span class="act">Add ETH ${ic.chev}</span></div></div>`, `<div class="cta off">Get 49.85 MxUSD</div>`), {nav:'atomix'});
 S.atomixNotes = phone(`<div class="body">
   <div class="h" style="font-size:18px">One line, one action</div>
@@ -495,10 +495,10 @@ S.exchangeConfirm = phone(`<div class="adv" style="flex:1">${exBody(false)}</div
 /* Progress */
 S.activity = phone(`<div class="body" style="gap:9px">
   <div class="h">Activity</div><div class="label">In progress</div>
-  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Getting MxUSD with USDT</div><span class="jstep">2 of 4</span></div>
+  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Swapping USDT to MxUSD</div><span class="jstep">2 of 4</span></div>
     <div class="js num">50 USDT → about 49.85 MxUSD</div><div class="bar"><i class="d"></i><i class="a"></i><i></i><i></i></div>
     <div class="jnow">Waiting for the provider<span>about 3 min ${ic.chev}</span></div></div>
-  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Getting MxUSD from 3 providers</div><span class="jstep">2 of 3</span></div>
+  <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">①</span>Swapping USDT to MxUSD with 3 providers</div><span class="jstep">2 of 3</span></div>
     <div class="js num">180 of 300 MxUSD collected</div><div class="bar"><i class="d"></i><i class="d"></i><i class="a"></i></div>
     <div class="jnow">Last provider is locking<span>about 4 min ${ic.chev}</span></div></div>
   <div class="jcard"><div class="jtop"><div class="jt"><span class="vnum">③</span>Buy order · waiting for a match</div></div>
@@ -516,7 +516,7 @@ S.endings = phone(`<div class="body" style="gap:10px">
   <div class="endcard" style="background:var(--in-soft)"><span class="e" style="background:var(--in);color:#04130d">${ic.check}</span><div><b>Done</b><p>49.85 MxUSD is in your wallet. Next: buy MINIMA in the Pools.</p></div></div>
   <div class="endcard" style="background:var(--surface2)"><span class="e" style="background:var(--surface);color:var(--dim)">${ic.undo}</span><div><b>Nothing was lost</b><p>The provider didn't lock in time, so your 50 USDT came back by itself. Try again whenever you like.</p></div></div>
   <div class="endcard" style="background:var(--surface2)"><span class="e" style="background:var(--surface);color:var(--dim)">${ic.undo}</span><div><b>Didn't go through</b><p>A pool moved before your swap landed. Nothing was spent; your MxUSD is still here.</p></div></div>
-  <div class="endcard" style="background:var(--red-soft)"><span class="e" style="background:var(--red);color:#fff">${ic.alert}</span><div><b>Needs you</b><p>Add a little ETH so we can finish your cash-out. Your swap is safe until 15:41.</p><span class="link" style="margin-top:6px">Add ETH ${ic.chev}</span></div></div>
+  <div class="endcard" style="background:var(--red-soft)"><span class="e" style="background:var(--red);color:#fff">${ic.alert}</span><div><b>Needs you</b><p>Add a little ETH so we can finish your swap. Your swap is safe until 15:41.</p><span class="link" style="margin-top:6px">Add ETH ${ic.chev}</span></div></div>
 </div>`, {nav:'activity'});
 
 /* Everything else */
@@ -537,13 +537,13 @@ S.advanced = phone(`<div class="body"><div class="sub">Advanced is today's app, 
 
 /* ---------- page ---------- */
 document.getElementById('main').innerHTML = [
-  group('Start', 'Basic opens by asking what you want, not where to go: get MxUSD with USDT (① AtomiX), buy or sell MINIMA for MxUSD (② Pools at today\'s price, ③ Exchange at yours), or buy or sell MINIMA with USDT in a private deal (① AtomiX OTC).', [
+  group('Start', 'Basic opens by asking what you want, not where to go: swap MxUSD with USDT (① AtomiX), buy or sell MINIMA for MxUSD (② Pools at today\'s price, ③ Exchange at yours), or buy or sell MINIMA with USDT in a private deal (① AtomiX OTC).', [
     shot('A · Home', 'Three plain goals, then the three venues for people who know where they\'re going. Balances and Add funds at the bottom.', S.home),
     shot('B · The questions (try it)', 'Tap through: pick a goal, then buy or sell and today\'s price or yours. It ends on the right venue.', S.guide),
   ], 'start'),
   group('① AtomiX', 'Moves dollars between Ethereum and Minima: USDT ⇄ MxUSD. Private deals for MINIMA straight for USDT live in the second tab.', [
-    shot('C · Get MxUSD', 'USDT in, MxUSD out. One sentence says what happens, how long it takes, and that it comes back if no one locks.', S.atomixBuy),
-    shot('D · Cash out', 'MxUSD back to USDT on Ethereum.', S.atomixSell),
+    shot('C · USDT → MxUSD', 'USDT in, MxUSD out. One sentence says what happens, how long it takes, and that it comes back if no one locks.', S.atomixBuy),
+    shot('D · MxUSD → USDT', 'MxUSD back to USDT on Ethereum.', S.atomixSell),
     shot('E · Something stops the swap', 'The ticks become one plain line with one action, and the button dims.', S.atomixBlocked),
     shot('E2 · The other blockers', 'Every pre-check the app already does, in plain words.', S.atomixNotes),
     shot('F · Confirm', 'Exact amounts, the fee, the time, and the safety promise with its real clock time.', S.atomixConfirm),
@@ -590,8 +590,8 @@ function renderGuide() {
     <div class="cta" style="margin:0">${btn}</div>`;
   let body;
   if (!g.goal) body = `${top('')}<div class="h" style="font-size:20px">What would you like to do?</div>
-    <div class="opts one">${opt('goal','getmx','Get MxUSD with USDT','Bring dollars over from Ethereum, or cash out',coin.MxUSD)}${opt('goal','mx','Buy or sell MINIMA for MxUSD',"At today's price or your own",coin.MINIMA)}${opt('goal','otc','Buy or sell MINIMA with USDT','A private deal (OTC) on AtomiX',coin.USDT)}</div>`;
-  else if (g.goal === 'getmx') body = land('①','AtomiX','Get MxUSD with USDT','Swap USDT on Ethereum for MxUSD on Minima. Usually 5–15 minutes; if no one locks, your USDT comes back by itself.','Open AtomiX');
+    <div class="opts one">${opt('goal','getmx','Swap MxUSD with USDT','USDT → MxUSD, or MxUSD → USDT',coin.MxUSD)}${opt('goal','mx','Buy or sell MINIMA for MxUSD',"At today's price or your own",coin.MINIMA)}${opt('goal','otc','Buy or sell MINIMA with USDT','A private deal (OTC) on AtomiX',coin.USDT)}</div>`;
+  else if (g.goal === 'getmx') body = land('①','AtomiX','Swap MxUSD with USDT','Swap USDT on Ethereum for MxUSD on Minima. Usually 5–15 minutes; if no one locks, your USDT comes back by itself.','Open AtomiX');
   else if (!g.side) body = `${top(g.goal==='mx'?'Question 1 of 2':'Question 1 of 1')}<div class="h" style="font-size:20px">Buy or sell MINIMA?</div>
     <div class="opts">${opt('side','buy','Buy MINIMA','',coin.MINIMA)}${opt('side','sell','Sell MINIMA','',coin.MINIMA)}</div>`;
   else if (g.goal === 'otc') body = land('①','AtomiX · Private deals', `${g.side==='buy'?'Buy':'Sell'} MINIMA with USDT`, `Pick a provider, suggest an amount and a price in USDT, and settle when you both agree.`, 'Open private deals');
@@ -627,7 +627,7 @@ function renderJourney() {
     return `<div class="st ${cls}"><span class="dot">${cls==='d'?ic.check:i+1}</span><div><div class="tt">${s.t}</div>${desc?`<div class="dd">${desc}</div>`:''}</div></div>`;
   }).join('');
   body.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:var(--dim)">${ic.back}<span style="font-size:13px;font-weight:600">Activity</span></div>
-    <div><div class="h" style="font-size:20px">Getting MxUSD with USDT</div><div class="sub num" style="margin-top:3px"><span class="vnum">①</span> 50 USDT → ${done?'':'about '}49.85 MxUSD</div></div>
+    <div><div class="h" style="font-size:20px">Swapping USDT to MxUSD</div><div class="sub num" style="margin-top:3px"><span class="vnum">①</span> 50 USDT → ${done?'':'about '}49.85 MxUSD</div></div>
     ${done ? `<div class="endcard" style="background:var(--in-soft)"><span class="e" style="background:var(--in);color:#04130d">${ic.check}</span><div><b>49.85 MxUSD arrived</b><p>Want MINIMA with it? Buy in the Pools at today's price.</p></div></div>` : ''}
     <div class="steps">${steps}</div>
     ${done ? `<div class="cta" style="margin-top:0">Buy MINIMA with it</div>` : `<div class="safe">${ic.shield}<div><b>If something goes wrong:</b> if the provider doesn't lock by 14:41, your 50 USDT comes back by itself from 15:41, app open or not.</div></div>

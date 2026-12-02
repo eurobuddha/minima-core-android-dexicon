@@ -49,7 +49,7 @@ public class BasicJourneyTest {
 
     @Test public void waitingForTheProviderSaysUntilWhenAndTheSafetyNet() {
         BasicJourney.Journey j = BasicJourney.atomix(usdtIn(SwapDb.ST_STARTED), evs(SwapDb.EV_STARTED, LOCK_TX, SwapDb.EV_TAKE_SENT, MAKER), T - 7000, 0, UTC);
-        assertEquals("Getting MxUSD with USDT", j.title);
+        assertEquals("Swapping USDT to MxUSD", j.title);
         assertEquals(1, j.at);
         assertTrue(j.running());
         assertEquals("Your 20.81 USDT is locked", j.steps.get(0));
@@ -100,10 +100,10 @@ public class BasicJourneyTest {
         clean(never);
     }
 
-    @Test public void cashOutCountsInMinimaBlocksAndNamesMxUsd() {
+    @Test public void mxUsdToUsdtCountsInMinimaBlocksAndNamesMxUsd() {
         long now = 1_793_000_000L;
         BasicJourney.Journey j = BasicJourney.atomix(mxusdOut(SwapDb.ST_STARTED), evs(SwapDb.EV_STARTED, LOCK_TX), now, (int) BLOCK, UTC);
-        assertEquals("Cashing out MxUSD to USDT", j.title);
+        assertEquals("Swapping MxUSD to USDT", j.title);
         assertEquals("Your 50 MxUSD is locked", j.steps.get(0));
         assertEquals("Done: USDT in your Ethereum wallet", j.steps.get(3));
         assertTrue(j.expect, j.expect.contains("They have until"));

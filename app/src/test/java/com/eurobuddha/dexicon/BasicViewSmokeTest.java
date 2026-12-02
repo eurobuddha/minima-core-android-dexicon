@@ -51,7 +51,7 @@ public class BasicViewSmokeTest {
         MainActivity a = DoorsTabSmokeTest.launch(true);
         View root = a.getWindow().getDecorView();
         assertNotNull(DoorsTabSmokeTest.find(root, "What would you like to do?"));
-        assertNotNull(DoorsTabSmokeTest.find(root, "Get MxUSD with USDT"));
+        assertNotNull(DoorsTabSmokeTest.find(root, "Swap MxUSD with USDT"));
         assertNotNull(DoorsTabSmokeTest.find(root, "Buy or sell MINIMA for MxUSD"));
         assertNotNull(DoorsTabSmokeTest.find(root, "Buy or sell MINIMA with USDT"));
         tap(root, "Pools");

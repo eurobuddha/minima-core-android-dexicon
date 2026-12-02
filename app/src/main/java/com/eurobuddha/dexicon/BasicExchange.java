@@ -140,7 +140,7 @@ final class BasicExchange {
                 status.addView(BasicView.note(c, "The smallest order is " + PriceMath.MIN_ORDER_MINIMA.toPlainString() + " MINIMA.", null, null, false));
             } else if (need.compareTo(have) > 0) {
                 status.addView(BasicView.note(c, "Not enough " + (buy ? "MxUSD" : "MINIMA") + ". You have " + BasicView.amount(have, 2) + ".",
-                        buy ? "Get MxUSD with USDT" : "Add funds", () -> { if (buy) act.basicGo(BasicView.ATOMIX, true, false); else BasicView.addFunds(act); }, true));
+                        buy ? "Swap MxUSD with USDT" : "Add funds", () -> { if (buy) act.basicGo(BasicView.ATOMIX, true, false); else BasicView.addFunds(act); }, true));
             } else if (offered.signum() > 0) {
                 ok = true;
                 boolean all = offered.compareTo(a) >= 0;
