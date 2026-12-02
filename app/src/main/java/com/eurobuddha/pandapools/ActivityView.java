@@ -64,7 +64,7 @@ public class ActivityView extends BaseView {
      *  not seen keeps a caveat instead of being asserted to be MxUSD. */
     static String feedLabel(GlobalFeed.Event ev, java.util.Map<String, String> poolTok) {
         String tl = ev.tokenLabel == null ? "" : ev.tokenLabel;
-        if (!tl.trim().matches("(?i)(mx)?usdt")) return tl;
+        if (!Util.looksLikeDollar(tl)) return tl;
         String tok = ev.pool == null ? null : poolTok.get(ev.pool.toLowerCase(java.util.Locale.ROOT));
         if (tok == null) return "MxUSD (unverified: the pool's token was not identified)";
         if (Util.isMxUsd(tok)) return "MxUSD";

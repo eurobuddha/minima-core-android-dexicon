@@ -56,7 +56,7 @@ public class Pool {
     /** A pool of ANY OTHER token whose name reads as the dollar token (USDT / mxUSDT / MxUSD) is named by its whole
      *  token id instead, so it can never pass for MxUSD (which is decided by id above). */
     private String notTheDollar(String name) {
-        return name.trim().matches("(?i)(mx)?usdt?|mxusd") ? (tok == null ? "" : tok) : name;
+        return Util.looksLikeDollar(name) ? (tok == null ? "" : tok) : name;
     }
 
     // live reserves (null until scanned)

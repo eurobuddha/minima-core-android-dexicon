@@ -21,6 +21,18 @@ public final class Util {
     /** The cached display name for a tokenid, or null if we've never resolved one. Minima → "Minima". */
     /** The Minima dollar token. Its on-chain name is "USDT"; it is ALWAYS shown as MxUSD (owner rule). */
     public static final String MXUSD_TOKENID = "0x7D39745FBD29049BE29850B55A18BF550E4D442F930F86266E34193D89042A90";
+    /** Does a token NAME read as the dollar token (USD / USDT / MxUSD / mxUSDT)? Folded first, so look-alikes can't slip
+     *  past: NFKC, invisible format characters and all whitespace removed, Cyrillic/Greek letters that look Latin mapped
+     *  to Latin. Only for naming OTHER tokens (never the MxUSD id, which is decided by id). */
+    public static boolean looksLikeDollar(String name) {
+        if (name == null) return false;
+        String n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).replaceAll("[\\p{Cf}\\p{Z}\\s\\u2800]", "");
+        StringBuilder b = new StringBuilder(n.length());
+        String from = "АВСЕКМНОРТХЅаеорсухѕΑΒΕΚΜΟΡΤΧυο", to = "ABCEKMHOPTXSaeopcyxsABEKMOPTXuo";
+        for (int i = 0; i < n.length(); i++) { char c = n.charAt(i); int k = from.indexOf(c); b.append(k >= 0 ? to.charAt(k) : c); }
+        return b.toString().matches("(?i)(mx)?usdt?");
+    }
+
     public static boolean isMxUsd(String tokenid) { return tokenid != null && MXUSD_TOKENID.equalsIgnoreCase(tokenid); }
 
     public static String tokenNameCached(String tokenid) {

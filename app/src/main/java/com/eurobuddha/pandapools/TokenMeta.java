@@ -26,6 +26,10 @@ public class TokenMeta {
     public static TokenMeta parse(Object token, String tokenid) {
         TokenMeta m = parseRaw(token, tokenid);
         if (Util.isMxUsd(tokenid)) { m.name = "MxUSD"; m.ticker = "MxUSD"; }
+        else if (tokenid != null && !Util.isMinima(tokenid)) {   // another token that reads as the dollar token: its whole id, never a name that passes for MxUSD
+            if (Util.looksLikeDollar(m.ticker)) m.ticker = "";
+            if (Util.looksLikeDollar(m.name)) m.name = tokenid;
+        }
         return m;
     }
 

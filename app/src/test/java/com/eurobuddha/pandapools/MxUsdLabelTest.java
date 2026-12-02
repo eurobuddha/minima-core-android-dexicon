@@ -53,4 +53,17 @@ public class MxUsdLabelTest {
         assertTrue(ActivityView.feedLabel(new GlobalFeed.Event("SWAP", "0xDD", "mxUSDT", true, one, one, one, 0L), poolTok).startsWith("MxUSD (unverified"));
         assertEquals("Gold", ActivityView.feedLabel(new GlobalFeed.Event("SWAP", scamPool, "Gold", true, one, one, one, 0L), poolTok));
     }
+
+    /** Look-alikes (homoglyphs, invisible characters, spacing) never pass for the dollar token (final review 2026-12-02). */
+    @Test public void lookAlikeNamesAreCaught() {
+        for (String n : new String[]{"USDT", "usdt ", "USD", "MxUSD", "mxUSDT", "\u041Cx\u0055SD", "USD\u0422", "\u200BUSDT", "U S D T", "\uFF35\uFF33\uFF24\uFF34", "U\u0405DT", "m\u0425usdt", "USD\u00A0T"})
+            assertTrue(n, Util.looksLikeDollar(n));
+        for (String n : new String[]{"USD Coin", "USDC", "Tether USD", "Tether Gold", "USDT0", "XUSD", "Gold", ""})
+            assertFalse(n, Util.looksLikeDollar(n));
+        String fake = "0x" + new String(new char[64]).replace('\0', 'E');
+        TokenMeta m = TokenMeta.parse("\u041CxUSD", fake);
+        assertEquals(fake, m.name);
+        assertEquals("Gold", TokenMeta.parse("Gold", fake).name);
+        Pool p = new Pool(); p.tok = fake; p.tokName = "USD\u0422"; assertEquals(fake, p.tokenLabel());
+    }
 }
