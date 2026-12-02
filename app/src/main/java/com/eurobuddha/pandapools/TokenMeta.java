@@ -21,7 +21,15 @@ public class TokenMeta {
     public String webvalidate = "";
     public String externalUrl = "";
 
+    /** Every token name and ticker any screen shows comes from here. The Minima dollar token's on-chain name and ticker
+     *  are "USDT"; it is ALWAYS shown as MxUSD, decided by its token id, never by what the node calls it. */
     public static TokenMeta parse(Object token, String tokenid) {
+        TokenMeta m = parseRaw(token, tokenid);
+        if (Util.isMxUsd(tokenid)) { m.name = "MxUSD"; m.ticker = "MxUSD"; }
+        return m;
+    }
+
+    private static TokenMeta parseRaw(Object token, String tokenid) {
         TokenMeta m = new TokenMeta();
         if (Util.isMinima(tokenid)) {
             m.name = "Minima";

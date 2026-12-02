@@ -84,8 +84,10 @@ public class UtilTest {
         p.tok = "0x" + "AB12".repeat(16);                             // a token with no resolved name
         assertEquals(p.tok, p.tokenLabel());
 
-        p.tokName = "MxUSD";                                          // a resolved name is preferred
-        assertEquals("MxUSD", p.tokenLabel());
+        p.tokName = "Gold";                                           // a resolved name is preferred
+        assertEquals("Gold", p.tokenLabel());
+        p.tokName = "MxUSD";                                          // 0.3.84: but ANOTHER token calling itself
+        assertEquals(p.tok, p.tokenLabel());                          // MxUSD is named by its whole id
 
         p.tokName = p.tok;                                            // a "name" that is just the id is no name
         assertEquals(p.tok, p.tokenLabel());

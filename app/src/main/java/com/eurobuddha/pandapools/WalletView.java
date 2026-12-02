@@ -249,7 +249,7 @@ public class WalletView extends BaseView {
         LinearLayout ident = new LinearLayout(act);
         ident.setOrientation(LinearLayout.VERTICAL);
         String symbol = notEmpty(b.meta.ticker) ? b.meta.ticker : b.name;
-        TextView sym = mono(symbol.toUpperCase(), 13f, Design.heading(), true);
+        TextView sym = mono(Util.isMxUsd(b.tokenid) ? symbol : symbol.toUpperCase(), 13f, Design.heading(), true);
         sym.setLetterSpacing(0.115f); sym.setMaxLines(1); sym.setEllipsize(TextUtils.TruncateAt.END);
         ident.addView(sym);
         String secondary = (notEmpty(b.name) && !b.name.equalsIgnoreCase(symbol)) ? b.name : null;

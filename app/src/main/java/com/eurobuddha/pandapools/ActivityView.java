@@ -360,7 +360,7 @@ public class ActivityView extends BaseView {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(8), dp(11), dp(8), dp(11));
 
-        String m = trim(ev.minimaAmt), t = trim8(ev.tokenAmt), tl = ev.tokenLabel;
+        String m = trim(ev.minimaAmt), t = trim8(ev.tokenAmt), tl = ev.tokenLabel == null ? "" : (ev.tokenLabel.trim().matches("(?i)(mx)?usdt") ? "MxUSD" : ev.tokenLabel);   // feed events stored before Pool.tokenLabel named the dollar token by id; since then no other token can be stored under that bare name
         String glyphStr, desc, line2Str;
         int glyphColor;
         String poolTime = ev.pool + "  ·  Observed on this phone " + absolute(ev.ts)

@@ -47,10 +47,16 @@ public class Pool {
      *  the fallback is rare in practice. */
     public String tokenLabel() {
         if (Util.isMxUsd(tok)) return "MxUSD";   // a stored/restored tokName can still hold the on-chain "USDT"
-        if (tokName != null && !tokName.isEmpty() && !tokName.equalsIgnoreCase(tok)) return tokName;
+        if (tokName != null && !tokName.isEmpty() && !tokName.equalsIgnoreCase(tok)) return notTheDollar(tokName);
         String cached = Util.tokenNameCached(tok);
-        if (cached != null && !cached.isEmpty() && !cached.equalsIgnoreCase(tok)) return cached;
+        if (cached != null && !cached.isEmpty() && !cached.equalsIgnoreCase(tok)) return notTheDollar(cached);
         return tok == null ? "" : tok;
+    }
+
+    /** A pool of ANY OTHER token whose name reads as the dollar token (USDT / mxUSDT / MxUSD) is named by its whole
+     *  token id instead, so it can never pass for MxUSD (which is decided by id above). */
+    private String notTheDollar(String name) {
+        return name.trim().matches("(?i)(mx)?usdt?|mxusd") ? (tok == null ? "" : tok) : name;
     }
 
     // live reserves (null until scanned)
