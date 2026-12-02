@@ -222,7 +222,7 @@ public class SwapView extends BaseView {
             String mag = pct.abs().setScale(1, RoundingMode.HALF_UP).toPlainString();
             verdict = mag + "% " + (pct.signum() > 0 ? "above market" : "below market");
         }
-        marketLine.setText("Market ≈ " + fmt6(mid) + " USDT/MINIMA (MEXC)  ·  Pool " + fmt6(poolSpot)
+        marketLine.setText("Market ≈ " + fmt6(mid) + " MxUSD/MINIMA (MEXC)  ·  Pool " + fmt6(poolSpot)
                 + "  ·  " + verdict);
     }
 

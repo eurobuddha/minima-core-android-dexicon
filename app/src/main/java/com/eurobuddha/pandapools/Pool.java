@@ -46,6 +46,7 @@ public class Pool {
      *  label reaches transaction confirmations and the CSV statement. Checking the shared name cache first means
      *  the fallback is rare in practice. */
     public String tokenLabel() {
+        if (Util.isMxUsd(tok)) return "MxUSD";   // a stored/restored tokName can still hold the on-chain "USDT"
         if (tokName != null && !tokName.isEmpty() && !tokName.equalsIgnoreCase(tok)) return tokName;
         String cached = Util.tokenNameCached(tok);
         if (cached != null && !cached.isEmpty() && !cached.equalsIgnoreCase(tok)) return cached;

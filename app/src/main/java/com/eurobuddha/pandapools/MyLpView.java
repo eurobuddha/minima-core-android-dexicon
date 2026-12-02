@@ -935,11 +935,11 @@ public class MyLpView extends BaseView {
 
         final Runnable update = () -> {
             BigDecimal p = price[0];
-            if (p == null || p.signum() <= 0) { info.setText("Fetching MINIMA/USDT market price…"); return; }
+            if (p == null || p.signum() <= 0) { info.setText("Fetching MINIMA/MxUSD market price…"); return; }
             // most USDT the MINIMA balance can balance at the anchor price, and the smaller of that vs USDT held
             BigDecimal usdtCap = minimaAvail.multiply(p).min(tokAvail).setScale(decimals, RoundingMode.DOWN);
             StringBuilder sb = new StringBuilder();
-            sb.append("Price: ").append(trim8(p)).append(" USDT/MINIMA (").append(source[0]).append(")\n");
+            sb.append("Price: ").append(trim8(p)).append(" MxUSD/MINIMA (").append(source[0]).append(")\n");
             sb.append("You have: ").append(trim(minimaAvail)).append(" MINIMA · ").append(trim(tokAvail)).append(" ").append(tokenName).append("\n");
             BigDecimal u = parse(usdtAmt.getText().toString());
             if (u == null || u.signum() <= 0) {
@@ -1002,7 +1002,7 @@ public class MyLpView extends BaseView {
                                BigDecimal price, String source, boolean bootstrap) {
         String priceLine = bootstrap
                 ? "⚠ No market price available — YOU are setting the opening price."
-                : "Opens at " + trim8(price) + " USDT/MINIMA  (matches " + source + " ✓)";
+                : "Opens at " + trim8(price) + " MxUSD/MINIMA  (matches " + source + " ✓)";
         String msg = "MINIMA / " + tokenName + " pool\n\n"
                 + trim(minima) + " MINIMA  +  " + trim(usdt) + " " + tokenName + "\n"
                 + priceLine + "\n\n"
