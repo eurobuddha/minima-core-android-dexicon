@@ -85,8 +85,8 @@ android {
         // records; host: "Withdrawn by you" (parked per market, cleared by a switch), saved ladders carry clean prices, a
         // maker card says "not answered yet". Relay diagnostics: connect/TLS vs reply in HttpTransport, failures logged
         // with the relay's full url (tag DexiconRelay).
-        versionCode 393
-        versionName "0.3.93"
+        versionCode 394
+        versionName "0.3.94"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

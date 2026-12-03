@@ -14,6 +14,7 @@ import org.junit.Test;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -210,6 +211,8 @@ public class BasicJourneyTest {
     }
 
     @Test public void poolQuoteDisplaysRoutedMxusdPerMinimaForBothSides() {
+        assertEquals("0.003129", BasicPools.poolPrice(new BigDecimal("0.00312987")));
+        assertEquals("1.999", BasicPools.poolPrice(new BigDecimal("1.99999")));
         Pool pool = new Pool();
         pool.reserveM = new BigDecimal("1000000");
         pool.reserveT = new BigDecimal("4000");
@@ -222,7 +225,7 @@ public class BasicJourneyTest {
             assertTrue(quote.ok);
             BigDecimal mxusd = sell ? quote.totalOut : quote.totalIn;
             BigDecimal minima = sell ? quote.totalIn : quote.totalOut;
-            String expected = mxusd.divide(minima, new MathContext(4)).stripTrailingZeros().toPlainString();
+            String expected = mxusd.divide(minima, new MathContext(4, RoundingMode.DOWN)).stripTrailingZeros().toPlainString();
             assertNotEquals("0.004", expected);
             assertEquals("Quoted pool price · 1 MINIMA ≈ " + expected + " MxUSD", BasicPools.quotedPrice(quote));
         }

@@ -19,6 +19,7 @@ import com.eurobuddha.pandapools.PoolRouter;
 import com.eurobuddha.pandapools.PoolTxn;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
@@ -138,8 +139,12 @@ final class BasicPools {
         return r.effPrice.subtract(r.spotBefore).abs().divide(r.spotBefore, 6, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP);
     }
 
+    static String poolPrice(BigDecimal price) {
+        return price.round(new MathContext(4, RoundingMode.DOWN)).stripTrailingZeros().toPlainString();
+    }
+
     static String quotedPrice(PoolRouter.Route route) {
-        return "Quoted pool price · 1 MINIMA ≈ " + BasicExchange.fmtPrice(route.effPrice) + " MxUSD";
+        return "Quoted pool price · 1 MINIMA ≈ " + poolPrice(route.effPrice) + " MxUSD";
     }
 
     private void quote() {
@@ -147,7 +152,7 @@ final class BasicPools {
         status.removeAllViews();
         BigDecimal sp = spot();
         rate.setText(act.paired() && sp != null && amount.length() == 0
-                ? "Pool price · 1 MINIMA ≈ " + BasicExchange.fmtPrice(sp) + " MxUSD" : "");
+                ? "Pool price · 1 MINIMA ≈ " + poolPrice(sp) + " MxUSD" : "");
         BigDecimal in = parse(amount.getText().toString());
         boolean ok = false;
         PoolRouter.Route r = null;
