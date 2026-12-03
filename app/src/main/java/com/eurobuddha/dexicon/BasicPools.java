@@ -83,7 +83,7 @@ final class BasicPools {
         getCoin = pill(c);
         getRow.addView(getCoin);
         card.addView(getRow);
-        rate = BasicView.text(c, "", 12f, Design.DIM(), Design.sans());
+        rate = BasicView.text(c, "", 13f, Design.TEXT(), Design.sansBold());
         card.addView(rate);
         root.addView(card, Ui.wide(c, 0, 12));
         explain = BasicView.sub(c, "");
@@ -138,11 +138,16 @@ final class BasicPools {
         return r.effPrice.subtract(r.spotBefore).abs().divide(r.spotBefore, 6, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP);
     }
 
+    static String quotedPrice(PoolRouter.Route route) {
+        return "Quoted pool price · 1 MINIMA ≈ " + BasicExchange.fmtPrice(route.effPrice) + " MxUSD";
+    }
+
     private void quote() {
         Context c = act;
         status.removeAllViews();
         BigDecimal sp = spot();
-        rate.setText(sp == null ? "" : "1 MINIMA ≈ " + sp.round(new java.math.MathContext(4)).stripTrailingZeros().toPlainString() + " MxUSD");
+        rate.setText(act.paired() && sp != null && amount.length() == 0
+                ? "Pool price · 1 MINIMA ≈ " + BasicExchange.fmtPrice(sp) + " MxUSD" : "");
         BigDecimal in = parse(amount.getText().toString());
         boolean ok = false;
         PoolRouter.Route r = null;
@@ -163,6 +168,7 @@ final class BasicPools {
                     "Open Exchange", () -> act.basicGo(BasicView.EXCHANGE, buy, false), false));
         } else {
             getAmt.setText(BasicView.amount(r.totalOut, buy ? 2 : 4));
+            rate.setText(quotedPrice(r));
             BigDecimal have = buy ? act.mxusdSendable() : act.minimaSendable();
             BigDecimal imp = impact(r);
             if (r.totalIn.compareTo(have) > 0) {
@@ -196,6 +202,7 @@ final class BasicPools {
         int pd = Design.dp(c, 20); box.setPadding(pd, Design.dp(c, 8), pd, Design.dp(c, 4));
         box.addView(row(c, "You pay", pay, Design.TEXT()));
         box.addView(row(c, "You get about", get, Design.IN()));
+        box.addView(BasicView.text(c, quotedPrice(r), 13.5f, Design.TEXT(), Design.sansBold()));
         box.addView(row(c, "Price moves", impact(r).toPlainString() + "%", Design.TEXT()));
         box.addView(row(c, "Time", "about 1 minute", Design.TEXT()));
         box.addView(BasicView.sub(c, "If the pool price moves before your swap goes in, Dexicon re-prices it and swaps at the best price then."), Ui.wide(c, 10, 0));

@@ -6,10 +6,16 @@ import com.eurobuddha.atomix.swap.OtcDb;
 import com.eurobuddha.atomix.swap.OtcOffer;
 import com.eurobuddha.atomix.swap.SwapDb;
 
+import com.eurobuddha.pandapools.Pool;
+import com.eurobuddha.pandapools.PoolRouter;
+
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.TimeZone;
 import java.util.regex.Pattern;
@@ -201,6 +207,25 @@ public class BasicJourneyTest {
         assertEquals("Declined", BasicJourney.otc(deal(OtcDb.ST_REJECTED, OtcDb.TURN_PEER), "MINIMA").endTitle);
         OtcDb.Deal lpSide = deal(OtcDb.ST_PROPOSED, OtcDb.TURN_ME); lpSide.side = OtcOffer.LP_BUYS_MINIMA;
         assertEquals("Sell 1000 MINIMA at 0.04 USDT", BasicJourney.otc(lpSide, "MINIMA").title);
+    }
+
+    @Test public void poolQuoteDisplaysRoutedMxusdPerMinimaForBothSides() {
+        Pool pool = new Pool();
+        pool.reserveM = new BigDecimal("1000000");
+        pool.reserveT = new BigDecimal("4000");
+        pool.tokDecimals = 8;
+        pool.kmin = "1";
+        pool.address = "0x01";
+        for (boolean sell : new boolean[]{false, true}) {
+            PoolRouter.Route quote = PoolRouter.route(
+                    Collections.singletonList(pool), sell, new BigDecimal(sell ? "1000" : "4"));
+            assertTrue(quote.ok);
+            BigDecimal mxusd = sell ? quote.totalOut : quote.totalIn;
+            BigDecimal minima = sell ? quote.totalIn : quote.totalOut;
+            String expected = mxusd.divide(minima, new MathContext(4)).stripTrailingZeros().toPlainString();
+            assertNotEquals("0.004", expected);
+            assertEquals("Quoted pool price · 1 MINIMA ≈ " + expected + " MxUSD", BasicPools.quotedPrice(quote));
+        }
     }
 
     /** A moved pool is re-priced and sent again; a send that may have gone out never is. */
