@@ -36,12 +36,18 @@ final class GateView extends ScrollView {
 
     void render() {
         body.removeAllViews();
+        LinearLayout heading = new LinearLayout(act);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(Ui.text(act, "◆ DEXICON", 13f, Design.DIM(), Design.monoBold()),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView version = Design.pill(act, "v" + BuildConfig.VERSION_NAME, Design.SURFACE2(), Design.DIM2());
+        act.host().bindUpdateButton(version);
+        heading.addView(version);
+        body.addView(heading, Ui.wide(act, 0, 10));
         if (!TradingGate.conflict(act)) { renderChecking(); return; }
         boolean ax = TradingGate.installed(act, TradingGate.ATOMIX), pp = TradingGate.installed(act, TradingGate.PANDAPOOLS);
         List<String> dapps = TradingGate.miniDapps(act);
 
-        TextView logo = Ui.text(act, "◆ DEXICON  v" + BuildConfig.VERSION_NAME, 13f, Design.DIM(), Design.monoBold());
-        body.addView(logo, Ui.wide(act, 0, 10));
         body.addView(Ui.text(act, "One trading app per phone", 24f, Design.TEXT(), Design.sansBold()), Ui.wide(act, 0, 10));
 
         // The warning: why, before anything to do.
@@ -74,7 +80,6 @@ final class GateView extends ScrollView {
 
     /** Nothing found, but the node's MiniHub has never been read on this install: say what is needed, plainly. */
     private void renderChecking() {
-        body.addView(Ui.text(act, "◆ DEXICON  v" + BuildConfig.VERSION_NAME, 13f, Design.DIM(), Design.monoBold()), Ui.wide(act, 0, 10));
         body.addView(Ui.text(act, "Checking your node…", 24f, Design.TEXT(), Design.sansBold()), Ui.wide(act, 0, 10));
         String node = NodeApi.nodeApp(act)[1];
         if (act.paired()) {

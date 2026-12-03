@@ -38,6 +38,8 @@ public abstract class Screen extends ContextWrapper {
         boolean allowWindowChanges();
         /** The screen asked to close: a standalone host finishes its Activity; a tab host may ignore it. */
         void finishScreen();
+        /** Standalone Dexicon supplies its own update action. Tab hosts manage their own application. */
+        default boolean bindUpdateButton(android.widget.TextView button) { return false; }
     }
 
     private final Host host;

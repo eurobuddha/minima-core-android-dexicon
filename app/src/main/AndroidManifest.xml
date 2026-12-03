@@ -4,6 +4,7 @@
 
     <!-- Relay HTTP (long-poll /dex/book and /dex/inbox, POST /dex/publish and /dex/msg) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 13+ runtime notification permission for fill alerts -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Maker engine: polls the inbox and co-signs takes while the phone is in the pocket -->
@@ -77,6 +78,8 @@
             android:name="com.eurobuddha.pandapools.MainActivity"
             android:targetActivity=".DexiconActivity"
             android:exported="false" />
+
+        <receiver android:name=".update.InstallReceiver" android:exported="false" />
 
         <service android:name=".NodeTransportService" android:exported="false"
             android:process=":nodeipc" />

@@ -16,7 +16,14 @@ import com.eurobuddha.dexicon.ui.Screen;
  * host the same screen in a tab with its own {@link Screen.Host}.
  */
 public class DexiconActivity extends AppCompatActivity implements Screen.Host {
+    private com.eurobuddha.dexicon.update.UpdateUi updates;
     private MainActivity screen;
+
+    @Override public boolean bindUpdateButton(android.widget.TextView button) {
+        if (!"com.eurobuddha.dexicon".equals(getPackageName())) return false;
+        updates.bind(button);
+        return true;
+    }
     private ViewGroup slot;
 
     /** The screen this Activity hosts. */
@@ -34,6 +41,7 @@ public class DexiconActivity extends AppCompatActivity implements Screen.Host {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        updates = new com.eurobuddha.dexicon.update.UpdateUi(this);
         slot();
         screen = new MainActivity(this);
         screen.create(b);
@@ -44,11 +52,11 @@ public class DexiconActivity extends AppCompatActivity implements Screen.Host {
             }
         });
     }
-    @Override protected void onStart() { super.onStart(); screen.start(); }
+    @Override protected void onStart() { super.onStart(); screen.start(); if ("com.eurobuddha.dexicon".equals(getPackageName())) updates.onStart(); }
     @Override protected void onResume() { super.onResume(); screen.resume(); }
     @Override protected void onPause() { super.onPause(); screen.pause(); }
-    @Override protected void onStop() { super.onStop(); screen.stop(); }
-    @Override protected void onDestroy() { screen.destroy(); super.onDestroy(); }
+    @Override protected void onStop() { super.onStop(); updates.onStop(); screen.stop(); }
+    @Override protected void onDestroy() { updates.onDestroy(); screen.destroy(); super.onDestroy(); }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); screen.saveState(out); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); screen.newIntent(intent); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); screen.configurationChanged(c); }

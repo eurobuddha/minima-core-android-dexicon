@@ -1,0 +1,51 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="l10n_update_check_action">Check for updates</string>
+    <string name="l10n_update_check_failed" formatted="false">"Could not check for updates. Try again later."</string>
+    <string name="l10n_update_checking" formatted="false">"Checking for updates…"</string>
+    <string name="l10n_update_download" formatted="false">"Download &amp; install"</string>
+    <string name="l10n_update_download_cancelled" formatted="false">"Download cancelled. Nothing was installed."</string>
+    <string name="l10n_update_downloading_body" formatted="false">"Nothing is installed until the file matches the store\'s SHA-256 and size."</string>
+    <string name="l10n_update_downloading_title" formatted="false">"Downloading update"</string>
+    <string name="l10n_update_error_download">"The download failed (%1$s). Nothing was installed."</string>
+    <string name="l10n_update_error_file_gone" formatted="false">"The verified download is no longer on this phone (the app\'s cache was cleared). Download it again."</string>
+    <string name="l10n_update_error_hash" formatted="false">"The downloaded file does not match the store\'s SHA-256. It was deleted and nothing was installed."</string>
+    <string name="l10n_update_error_not_app" formatted="false">"The downloaded file is not a readable app. It was deleted and nothing was installed."</string>
+    <string name="l10n_update_error_package">"The downloaded file is %1$s, not this app. It was deleted and nothing was installed."</string>
+    <string name="l10n_update_error_signer">"The downloaded file is not signed with the Minima Family key (certificate %1$s). It was deleted and nothing was installed."</string>
+    <string name="l10n_update_error_size" formatted="false">"The downloaded file is not the size the store gives. It was deleted and nothing was installed."</string>
+    <string name="l10n_update_error_version">"The downloaded file is version code %1$s, but the store offered %2$s. It was deleted and nothing was installed."</string>
+    <string name="l10n_update_failed_title" formatted="false">"Update not installed"</string>
+    <string name="l10n_update_inflight_advice">Finish time-sensitive trades before updating Dexicon.</string>
+    <string name="l10n_update_inflight_apps_unknown">Trading activity could not be read.</string>
+    <string name="l10n_update_inflight_dexicon_offers" formatted="false">"Dexicon: a market or OTC offer is published"</string>
+    <string name="l10n_update_inflight_header" formatted="false">"Still in progress:"</string>
+    <string name="l10n_update_inflight_reading" formatted="false">"Checking what is still in progress…"</string>
+    <string name="l10n_update_install_blocked" formatted="false">"Blocked by the device: Play Protect or another policy refused it."</string>
+    <string name="l10n_update_install_cancelled" formatted="false">"Install cancelled."</string>
+    <string name="l10n_update_install_conflict" formatted="false">"Conflicts with the installed copy (a different signing key). Nothing was changed."</string>
+    <string name="l10n_update_install_failed" formatted="false">"Install failed."</string>
+    <string name="l10n_update_install_failed_because">"Install failed: %1$s"</string>
+    <string name="l10n_update_install_incompatible" formatted="false">"Not compatible with this device."</string>
+    <string name="l10n_update_install_invalid" formatted="false">"Android could not read the downloaded file as an app. Try the update again."</string>
+    <string name="l10n_update_install_no_confirm" formatted="false">"Android\'s install confirmation could not be opened."</string>
+    <string name="l10n_update_install_now">Install update</string>
+    <string name="l10n_update_install_storage" formatted="false">"Not enough storage to install."</string>
+    <string name="l10n_update_install_timeout" formatted="false">"The install did not finish in time: Android\'s install prompt may have been left open too long."</string>
+    <string name="l10n_update_later" formatted="false">"Later"</string>
+    <string name="l10n_update_not_now" formatted="false">"Not now"</string>
+    <string name="l10n_update_offer_body">"Version %1$s is available. You have %2$s.\n\nSize: %3$s\nSHA-256:\n%4$s\n\n%5$s"</string>
+    <string name="l10n_update_open_settings" formatted="false">"Open settings"</string>
+    <string name="l10n_update_permission_body" formatted="false">"Android asks you once to let this app install its own update. Turn on \"Allow from this source\", then come back: the download starts by itself."</string>
+    <string name="l10n_update_permission_title" formatted="false">"Allow this app to install its update"</string>
+    <string name="l10n_update_pill">"Update to %1$s"</string>
+    <string name="l10n_update_pill_downloading">"Downloading %1$s%%"</string>
+    <string name="l10n_update_preparing">Preparing the verified update…</string>
+    <string name="l10n_update_restart_body">Version %1$s is downloaded and verified. Android will ask you to confirm the update. Reopen Dexicon after installation. Your connected node keeps running.</string>
+    <string name="l10n_update_restart_title">Install Dexicon update?</string>
+    <string name="l10n_update_size_checking" formatted="false">"checking…"</string>
+    <string name="l10n_update_size_unknown" formatted="false">"unknown"</string>
+    <string name="l10n_update_title" formatted="false">"Update available"</string>
+    <string name="l10n_update_try_again" formatted="false">"Try again"</string>
+    <string name="l10n_update_up_to_date">"You have the newest version, %1$s."</string>
+</resources>

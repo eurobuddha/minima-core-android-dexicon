@@ -1,0 +1,51 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="l10n_update_check_action">检查更新</string>
+    <string name="l10n_update_check_failed" formatted="false">"无法检查更新。请稍后再试。"</string>
+    <string name="l10n_update_checking" formatted="false">"正在检查更新…"</string>
+    <string name="l10n_update_download" formatted="false">"下载并安装"</string>
+    <string name="l10n_update_download_cancelled" formatted="false">"下载已取消。未安装任何内容。"</string>
+    <string name="l10n_update_downloading_body" formatted="false">"在文件与商店的 SHA-256 和大小一致之前，不会安装任何内容。"</string>
+    <string name="l10n_update_downloading_title" formatted="false">"正在下载更新"</string>
+    <string name="l10n_update_error_download">"下载失败（%1$s）。未安装任何内容。"</string>
+    <string name="l10n_update_error_file_gone" formatted="false">"已验证的下载文件已不在此手机上（应用缓存已被清除）。请重新下载。"</string>
+    <string name="l10n_update_error_hash" formatted="false">"下载的文件与商店的 SHA-256 不一致。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_error_not_app" formatted="false">"下载的文件不是可读取的应用。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_error_package">"下载的文件是 %1$s，不是此应用。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_error_signer">"下载的文件不是用 Minima Family 密钥签名的（证书 %1$s）。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_error_size" formatted="false">"下载的文件大小与商店给出的不一致。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_error_version">"下载的文件版本代码为 %1$s，但商店提供的是 %2$s。文件已删除，未安装任何内容。"</string>
+    <string name="l10n_update_failed_title" formatted="false">"更新未安装"</string>
+    <string name="l10n_update_inflight_advice">请在更新 Dexicon 之前完成有时限的交易。</string>
+    <string name="l10n_update_inflight_apps_unknown">无法读取交易活动。</string>
+    <string name="l10n_update_inflight_dexicon_offers" formatted="false">"Dexicon：已发布市场报价或场外报价"</string>
+    <string name="l10n_update_inflight_header" formatted="false">"仍在进行中："</string>
+    <string name="l10n_update_inflight_reading" formatted="false">"正在检查仍在进行中的操作…"</string>
+    <string name="l10n_update_install_blocked" formatted="false">"被设备阻止：Play 保护机制或其他策略拒绝了安装。"</string>
+    <string name="l10n_update_install_cancelled" formatted="false">"安装已取消。"</string>
+    <string name="l10n_update_install_conflict" formatted="false">"与已安装的版本冲突（签名密钥不同）。未做任何更改。"</string>
+    <string name="l10n_update_install_failed" formatted="false">"安装失败。"</string>
+    <string name="l10n_update_install_failed_because">"安装失败：%1$s"</string>
+    <string name="l10n_update_install_incompatible" formatted="false">"与此设备不兼容。"</string>
+    <string name="l10n_update_install_invalid" formatted="false">"Android 无法将下载的文件识别为应用。请重新尝试更新。"</string>
+    <string name="l10n_update_install_no_confirm" formatted="false">"无法打开 Android 的安装确认。"</string>
+    <string name="l10n_update_install_now">安装更新</string>
+    <string name="l10n_update_install_storage" formatted="false">"存储空间不足，无法安装。"</string>
+    <string name="l10n_update_install_timeout" formatted="false">"安装未能按时完成：Android 的安装提示可能打开太久了。"</string>
+    <string name="l10n_update_later" formatted="false">"稍后"</string>
+    <string name="l10n_update_not_now" formatted="false">"暂不"</string>
+    <string name="l10n_update_offer_body">"版本 %1$s 可用。您当前的版本是 %2$s。\n\n大小：%3$s\nSHA-256：\n%4$s\n\n%5$s"</string>
+    <string name="l10n_update_open_settings" formatted="false">"打开设置"</string>
+    <string name="l10n_update_permission_body" formatted="false">"Android 需要您授权一次，允许此应用安装它自己的更新。请打开“允许来自此来源的应用”，然后返回：下载会自动开始。"</string>
+    <string name="l10n_update_permission_title" formatted="false">"允许此应用安装其更新"</string>
+    <string name="l10n_update_pill">"更新到 %1$s"</string>
+    <string name="l10n_update_pill_downloading">"正在下载 %1$s%%"</string>
+    <string name="l10n_update_preparing">正在准备已验证的更新…</string>
+    <string name="l10n_update_restart_body">%1$s 版本已下载并通过验证。Android 将要求你确认更新。安装后请重新打开 Dexicon。已连接的节点将继续运行。</string>
+    <string name="l10n_update_restart_title">安装 Dexicon 更新？</string>
+    <string name="l10n_update_size_checking" formatted="false">"正在查询…"</string>
+    <string name="l10n_update_size_unknown" formatted="false">"未知"</string>
+    <string name="l10n_update_title" formatted="false">"有可用更新"</string>
+    <string name="l10n_update_try_again" formatted="false">"重试"</string>
+    <string name="l10n_update_up_to_date">"您已是最新版本 %1$s。"</string>
+</resources>

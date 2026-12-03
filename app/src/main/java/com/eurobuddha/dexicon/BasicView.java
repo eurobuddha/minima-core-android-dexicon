@@ -128,6 +128,8 @@ final class BasicView {
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sl.rightMargin = Design.dp(c, 6);
         header.addView(modeSwitch(c, act, basic), sl);
+        TextView version = Design.pill(c, "", Design.SURFACE2(), Design.DIM2());
+        if (act.host().bindUpdateButton(version)) header.addView(version, sl);
         TextView theme = Design.pill(c, Design.isDark() ? "☀" : "☾", Design.SURFACE2(), Design.DIM());
         theme.setMinWidth(Design.dp(c, 44)); theme.setMinHeight(Design.dp(c, 40));
         theme.setContentDescription(Design.isDark() ? "Switch to the light theme" : "Switch to the dark theme");

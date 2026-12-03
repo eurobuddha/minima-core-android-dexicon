@@ -1,0 +1,51 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="l10n_update_check_action">Перевірити оновлення</string>
+    <string name="l10n_update_check_failed" formatted="false">"Не вдалося перевірити оновлення. Спробуйте пізніше."</string>
+    <string name="l10n_update_checking" formatted="false">"Перевірка оновлень…"</string>
+    <string name="l10n_update_download" formatted="false">"Завантажити й встановити"</string>
+    <string name="l10n_update_download_cancelled" formatted="false">"Завантаження скасовано. Нічого не встановлено."</string>
+    <string name="l10n_update_downloading_body" formatted="false">"Нічого не встановлюється, доки файл не збігатиметься з SHA-256 і розміром із магазину."</string>
+    <string name="l10n_update_downloading_title" formatted="false">"Завантаження оновлення"</string>
+    <string name="l10n_update_error_download">"Завантаження не вдалося (%1$s). Нічого не встановлено."</string>
+    <string name="l10n_update_error_file_gone" formatted="false">"Перевіреного завантаження більше немає на цьому телефоні (кеш застосунку очищено). Завантажте його знову."</string>
+    <string name="l10n_update_error_hash" formatted="false">"Завантажений файл не збігається з SHA-256 із магазину. Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_error_not_app" formatted="false">"Завантажений файл не є придатним до читання застосунком. Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_error_package">"Завантажений файл — це %1$s, а не цей застосунок. Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_error_signer">"Завантажений файл не підписано ключем Minima Family (сертифікат %1$s). Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_error_size" formatted="false">"Розмір завантаженого файлу не збігається з указаним у магазині. Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_error_version">"Завантажений файл має код версії %1$s, а магазин пропонував %2$s. Його видалено, нічого не встановлено."</string>
+    <string name="l10n_update_failed_title" formatted="false">"Оновлення не встановлено"</string>
+    <string name="l10n_update_inflight_advice">Завершіть термінові угоди перед оновленням Dexicon.</string>
+    <string name="l10n_update_inflight_apps_unknown">Не вдалося прочитати дані про торгові операції.</string>
+    <string name="l10n_update_inflight_dexicon_offers" formatted="false">"Dexicon: опубліковано ринкову або OTC-пропозицію"</string>
+    <string name="l10n_update_inflight_header" formatted="false">"Ще виконується:"</string>
+    <string name="l10n_update_inflight_reading" formatted="false">"Перевіряємо, що ще виконується…"</string>
+    <string name="l10n_update_install_blocked" formatted="false">"Заблоковано пристроєм: Play Захист або інша політика відхилила встановлення."</string>
+    <string name="l10n_update_install_cancelled" formatted="false">"Встановлення скасовано."</string>
+    <string name="l10n_update_install_conflict" formatted="false">"Конфлікт зі встановленою копією (інший ключ підпису). Нічого не змінено."</string>
+    <string name="l10n_update_install_failed" formatted="false">"Встановлення не вдалося."</string>
+    <string name="l10n_update_install_failed_because">"Встановлення не вдалося: %1$s"</string>
+    <string name="l10n_update_install_incompatible" formatted="false">"Несумісно з цим пристроєм."</string>
+    <string name="l10n_update_install_invalid" formatted="false">"Android не зміг прочитати завантажений файл як застосунок. Повторіть оновлення."</string>
+    <string name="l10n_update_install_no_confirm" formatted="false">"Не вдалося відкрити підтвердження встановлення Android."</string>
+    <string name="l10n_update_install_now">Встановити оновлення</string>
+    <string name="l10n_update_install_storage" formatted="false">"Недостатньо місця для встановлення."</string>
+    <string name="l10n_update_install_timeout" formatted="false">"Встановлення не завершилося вчасно: вікно встановлення Android, можливо, було відкрите надто довго."</string>
+    <string name="l10n_update_later" formatted="false">"Пізніше"</string>
+    <string name="l10n_update_not_now" formatted="false">"Не зараз"</string>
+    <string name="l10n_update_offer_body">"Доступна версія %1$s. У вас %2$s.\n\nРозмір: %3$s\nSHA-256:\n%4$s\n\n%5$s"</string>
+    <string name="l10n_update_open_settings" formatted="false">"Відкрити налаштування"</string>
+    <string name="l10n_update_permission_body" formatted="false">"Android один раз просить дозволити цьому застосунку встановлювати власне оновлення. Увімкніть «Дозволити з цього джерела» й поверніться: завантаження почнеться саме."</string>
+    <string name="l10n_update_permission_title" formatted="false">"Дозвольте застосунку встановити оновлення"</string>
+    <string name="l10n_update_pill">"Оновити до %1$s"</string>
+    <string name="l10n_update_pill_downloading">"Завантаження %1$s%%"</string>
+    <string name="l10n_update_preparing">Підготовка перевіреного оновлення…</string>
+    <string name="l10n_update_restart_body">Версію %1$s завантажено й перевірено. Android попросить підтвердити оновлення. Після встановлення знову відкрийте Dexicon. Підключений вузол продовжить роботу.</string>
+    <string name="l10n_update_restart_title">Встановити оновлення Dexicon?</string>
+    <string name="l10n_update_size_checking" formatted="false">"уточнюється…"</string>
+    <string name="l10n_update_size_unknown" formatted="false">"невідомий"</string>
+    <string name="l10n_update_title" formatted="false">"Доступне оновлення"</string>
+    <string name="l10n_update_try_again" formatted="false">"Повторити"</string>
+    <string name="l10n_update_up_to_date">"У вас найновіша версія, %1$s."</string>
+</resources>
