@@ -3,6 +3,7 @@ package com.eurobuddha.dexicon;
 import com.eurobuddha.dexicon.ui.Ui;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -22,6 +23,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -38,23 +40,28 @@ final class BasicPools {
     private final EditText amount;
     private final TextView payCoin, avail, getAmt, getCoin, rate, explain, ctaBtn;
     private final List<Pool> pools = new ArrayList<>();
-    /** Owner (2 Dec 2026): a swap never stops because a pool moved. It is re-priced on a fresh scan and sent again, until this long has passed. */
+    /** A genuinely moved pool may be retried on new reserve coins for at most this long. */
     static final long REPRICE_FOR_MS = 5 * 60_000L;
     /** While the page is open the pools are rescanned this often, so the quote follows the pool price. */
     static final long RESCAN_MS = 15_000L;
 
-    private boolean buy = true, posting, scanned, retryOnScan;
+    private boolean buy = true, posting, scanned, retryOnScan, inFlight, closed;
     private long lastScan, giveUpAt;
     private BigDecimal pendingIn;
     private boolean pendingDir;
+    private String pendingSummary;
+    private List<String> failedPoolCoins = Collections.emptyList();
+    private final Runnable deadline = this::atDeadline;
+    private final Runnable rescanRetry = this::rescanRetry;
     private final PoolBook.Listener listener = new PoolBook.Listener() {
         @Override public void onPools(List<Pool> all) {
+            if (closed) return;
             pools.clear();
             for (Pool p : all) if (p.tok != null && p.tok.equalsIgnoreCase(Tokens.MXUSD())) pools.add(p);
             scanned = true;
-            if (retryOnScan) { retryOnScan = false; attempt(); } else quote();
+            if (retryOnScan) attempt(); else quote();
         }
-        @Override public void onError(String msg) { scanned = true; if (retryOnScan) { retryOnScan = false; attempt(); } }
+        @Override public void onError(String msg) { if (!closed) { scanned = true; quote(); } }
     };
 
     BasicPools(MainActivity act) {
@@ -105,9 +112,14 @@ final class BasicPools {
     boolean busy() { return posting; }
 
     /** The page came into view: serve the cached scan at once, then rescan (as PandaPools' onShown). */
-    void shown() { if (act.pools() != null) { lastScan = System.currentTimeMillis(); act.pools().requestNow(listener); } }
+    void shown() { if (!closed && act.pools() != null) { lastScan = System.currentTimeMillis(); act.pools().requestNow(listener); } }
     /** The views are being rebuilt (theme): stop listening so the old page is not kept alive. */
-    void close() { if (act.pools() != null) act.pools().unsubscribe(listener); }
+    void close() {
+        closed = true;
+        if (act.pools() != null) act.pools().unsubscribe(listener);
+        act.uiHandler().removeCallbacks(rescanRetry);
+        if (posting && !inFlight) failed("The swap stopped before it was sent; nothing was spent.");
+    }
 
     void open(Boolean b) { if (b != null && b != buy) { buy = b; amount.setText(""); } render(); }
 
@@ -215,66 +227,119 @@ final class BasicPools {
                 .setPositiveButton("Swap", (d, w) -> swap(r.totalIn, dir)).setNegativeButton("Cancel", null).show());
     }
 
-    /** Owner (2 Dec 2026): a moved pool is not a reason to stop. Only a failure that proves nothing went out is retried.
-     *  Never "Node rejected txnpost": TxPost also reports a txnpost left PENDING (awaiting approval on the node) that way —
-     *  it may still go out, and a re-priced resend on fresh coins would then trade twice. */
+    /** Only TxPost's two pre-post input/proof failures can indicate a moved pool. Other unsent
+     *  failures are deterministic; txnpost/queued/uncertain failures may still trade and must never resend. */
     static boolean repriceable(String m) {
-        if (m == null || com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(m)) return false;
-        String l = m.toLowerCase(java.util.Locale.ROOT);
-        return l.contains("nothing was signed") || l.contains("nothing was posted") || l.contains("nothing was broadcast")
-                || l.contains("already in another queued transaction");
+        if (m == null) return false;
+        return m.trim().equalsIgnoreCase("An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed.")
+                || m.trim().equalsIgnoreCase("An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted.");
+    }
+
+    /** Snapshot values, not mutable Pool references; scan order and quote amounts do not identify a pool move. */
+    static List<String> poolCoinIds(PoolRouter.Route route) {
+        List<String> ids = new ArrayList<>();
+        if (route == null || !route.ok) return ids;
+        for (PoolRouter.Alloc leg : route.allocs) {
+            String m = leg.pool.coinidM, t = leg.pool.coinidT;
+            if (m == null || m.isEmpty() || t == null || t.isEmpty()) return Collections.emptyList();
+            ids.add(m.toLowerCase(java.util.Locale.ROOT));
+            ids.add(t.toLowerCase(java.util.Locale.ROOT));
+        }
+        Collections.sort(ids);
+        return ids;
+    }
+
+    static boolean poolCoinsChanged(List<String> failedIds, PoolRouter.Route route) {
+        List<String> freshIds = poolCoinIds(route);
+        return failedIds != null && !failedIds.isEmpty() && !freshIds.isEmpty() && !failedIds.equals(freshIds);
     }
 
     /** PandaPools SwapView.doSwap, with its receipt line — the transaction id stays in the log for Advanced, never shown here.
      *  The amount you pay is kept; the route is worked out again on the pools as they are now, each time it is sent. */
     private void swap(BigDecimal in, boolean dir) {
-        if (posting) return;
+        if (posting || closed) return;
         if (act.node() == null) { act.toast("The node is not ready yet - try again in a moment"); return; }
-        posting = true; pendingIn = in; pendingDir = dir; giveUpAt = System.currentTimeMillis() + REPRICE_FOR_MS;
+        posting = true; pendingIn = in; pendingDir = dir;
+        pendingSummary = "−" + in.stripTrailingZeros().toPlainString() + (dir ? " MINIMA" : " MxUSD");
+        giveUpAt = SystemClock.uptimeMillis() + REPRICE_FOR_MS;
+        act.uiHandler().postDelayed(deadline, REPRICE_FOR_MS);
         quote();
         attempt();
     }
 
     private void attempt() {
-        if (!posting) return;
+        if (!posting || inFlight || closed) return;
+        if (SystemClock.uptimeMillis() >= giveUpAt) { atDeadline(); return; }
         final boolean dir = pendingDir;
         final PoolRouter.Route r = pools.isEmpty() ? null : PoolRouter.route(new ArrayList<>(pools), dir, pendingIn);
-        if (r == null || !r.ok) { retry("the pools could not take it just now"); return; }
+        if (r == null || !r.ok) {
+            if (!retryOnScan) failed("The pools could not take this swap. Nothing was sent.");
+            return;
+        }
+        if (retryOnScan && !poolCoinsChanged(failedPoolCoins, r)) return;
+        final List<String> attemptedCoins = poolCoinIds(r);
         final String summary = "−" + r.totalIn.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MINIMA" : " MxUSD")
                 + "  ·  +" + r.totalOut.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MxUSD" : " MINIMA");
+        pendingSummary = summary;
+        retryOnScan = false;
+        act.uiHandler().removeCallbacks(rescanRetry);
+        inFlight = true;
+        quote();
         new PoolTxn(act.node()).swap(r, dir, new PoolTxn.Result() {
             @Override public void onPosted(String txpowid) {
                 ActivityLog.record(act, ActivityLog.SWAP, summary, txpowid, act.chainBlock());
                 act.runOnUiThread(() -> {
-                    posting = false; amount.setText("");
-                    act.pools().refresh();
+                    clearPending(); amount.setText(""); quote();
+                    if (act.pools() != null) act.pools().refresh();
                     act.basicShowActivity(null);
                 });
             }
             @Override public void onFailed(String message) {
                 act.runOnUiThread(() -> {
-                    if (repriceable(message)) { retry(message); return; }
-                    ActivityLog.recordFailed(act, ActivityLog.SWAP, summary, message);
+                    inFlight = false;
+                    if (repriceable(message) && !closed && SystemClock.uptimeMillis() < giveUpAt) {
+                        failedPoolCoins = attemptedCoins;
+                        retry(); return;
+                    }
                     failed(message);
                 });
             }
         });
     }
 
-    /** The pool moved (or was busy): rescan, re-price, send again, until REPRICE_FOR_MS has passed. */
-    private void retry(String why) {
-        if (System.currentTimeMillis() > giveUpAt) { failed(why); return; }
+    /** Wait for a successful rescan with different reserve coins before sending again. */
+    private void retry() {
         retryOnScan = true;
         quote();
-        act.uiHandler().postDelayed(() -> { if (act.pools() != null) act.pools().refresh(); else attempt(); }, 4_000);
+        act.uiHandler().postDelayed(rescanRetry, 4_000);
+    }
+
+    private void rescanRetry() {
+        if (!posting || !retryOnScan || inFlight || closed) return;
+        if (SystemClock.uptimeMillis() >= giveUpAt) { atDeadline(); return; }
+        act.uiHandler().postDelayed(rescanRetry, 4_000);
+        if (act.pools() != null) act.pools().refresh();
+    }
+
+    private void atDeadline() {
+        // A post already in progress owns the outcome: its success wins, its failure ends the swap.
+        if (posting && !inFlight) failed("The pool kept moving for 5 minutes. Nothing was spent.");
+    }
+
+    private void clearPending() {
+        act.uiHandler().removeCallbacks(deadline);
+        act.uiHandler().removeCallbacks(rescanRetry);
+        posting = false; retryOnScan = false; inFlight = false;
+        pendingIn = null; pendingSummary = null; failedPoolCoins = Collections.emptyList(); giveUpAt = 0;
     }
 
     private void failed(String message) {
-        posting = false; retryOnScan = false; quote();
+        ActivityLog.recordFailed(act, ActivityLog.SWAP, pendingSummary, message);
+        clearPending(); quote();
         boolean unsure = com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN.equals(message);
         act.track(new AlertDialog.Builder(act, Design.dialogTheme())
                 .setTitle(unsure ? "Not sure it went through" : "The swap didn't go through")
-                .setMessage(unsure ? "Your node didn't confirm the swap. Check Activity in a minute before trying again."
+                .setMessage(unsure ? message + "\n\nYour node didn't confirm the swap. Check Activity in a minute before trying again."
                                    : message + (repriceable(message) ? "\n\nNothing was spent." : ""))
                 .setPositiveButton("OK", null).show());
         act.repaint();

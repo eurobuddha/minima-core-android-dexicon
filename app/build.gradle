@@ -86,8 +86,8 @@ android {
         // maker card says "not answered yet". Relay diagnostics: connect/TLS vs reply in HttpTransport, failures logged
         // with the relay's full url (tag DexiconRelay).
         // 0.3.95: verify and install standalone APK updates from the version button.
-        versionCode 395
-        versionName "0.3.95"
+        versionCode 396
+        versionName "0.3.96"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

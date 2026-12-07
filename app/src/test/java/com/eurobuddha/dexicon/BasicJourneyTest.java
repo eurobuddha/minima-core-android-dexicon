@@ -8,6 +8,7 @@ import com.eurobuddha.atomix.swap.SwapDb;
 
 import com.eurobuddha.pandapools.Pool;
 import com.eurobuddha.pandapools.PoolRouter;
+import com.eurobuddha.pandapools.OwnerKeyRecovery;
 
 import org.json.JSONObject;
 import org.junit.Test;
@@ -231,15 +232,82 @@ public class BasicJourneyTest {
         }
     }
 
-    /** A moved pool is re-priced and sent again; a send that may have gone out never is. */
+    /** A moved pool may be re-priced; deterministic and potentially submitted failures never are. */
     @Test public void onlyProvenUnsentPoolFailuresAreRepriced() {
         assertTrue(BasicPools.repriceable("An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed."));
         assertTrue(BasicPools.repriceable("An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted."));
-        assertTrue(BasicPools.repriceable("The pool covenant rejects this transaction. Nothing was posted."));
+        assertFalse(BasicPools.repriceable("The pool covenant rejects this transaction. Nothing was posted."));
         assertFalse(BasicPools.repriceable("Node rejected txnpost: invalid"));   // may be a post left pending on the node: never resend
         assertFalse(BasicPools.repriceable(com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN));
         assertFalse(BasicPools.repriceable("could not get a payout address"));
         assertFalse(BasicPools.repriceable(null));
+    }
+
+    @Test public void deterministicPoolFailuresNeverRetry() throws Exception {
+        for (String message : new String[]{
+                "This transaction needs 21 inputs; the mobile limit is 20. Consolidate coins or use fewer pools. Nothing was posted.",
+                "The pool covenant rejects this transaction. Nothing was posted.",
+                "The transaction amounts do not balance. Nothing was posted.",
+                "Malformed signing command. Nothing was posted.",
+                "Malformed transaction input. Nothing was posted.",
+                "Invalid transaction input. Nothing was posted.",
+                "Invalid transaction input. Nothing was signed.",
+                "The node could not check the transaction. Nothing was posted.",
+                "The node did not validate the complete transaction and signatures. Nothing was posted.",
+                "Minima rejected the transaction at txnpost: TxPoW size too large. These are serialized TxPoW bytes / the chain maximum. Nothing was broadcast. Use Wallet → Consolidate to combine fewer coins, wait for confirmation, then retry. A coin-count limit does not guarantee that proofs and signatures fit.",
+                "An input is already in another queued transaction, or appears twice. Wait for Activity to update and retry.",
+                "Input is already submitted or reservation could not be saved. Nothing was posted.",
+                com.eurobuddha.pandapools.NodeApi.ERR_WRITE_UNCERTAIN,
+                "Node rejected txnpost.",
+                "Node rejected txnpost: invalid",
+                "Node rejected txnpost: An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted."
+        }) assertFalse(message, BasicPools.repriceable(message));
+        java.lang.reflect.Constructor<OwnerKeyRecovery.Blocked> constructor = OwnerKeyRecovery.Blocked.class
+                .getDeclaredConstructor(String.class, OwnerKeyRecovery.Reason.class, Integer.class, int.class, String.class);
+        constructor.setAccessible(true);
+        for (OwnerKeyRecovery.Reason reason : OwnerKeyRecovery.Reason.values())
+            assertFalse(reason.name(), BasicPools.repriceable("Nothing was posted.\n\n"
+                    + constructor.newInstance("0x" + "ab".repeat(32), reason, 0, 10, null).message()));
+    }
+
+    static Pool retryPool(String address, String m, String t) {
+        Pool p = new Pool();
+        p.address = address; p.coinidM = m; p.coinidT = t;
+        p.reserveM = new BigDecimal("1000000"); p.reserveT = new BigDecimal("4000"); p.kmin = "1";
+        return p;
+    }
+
+    @Test public void retryNeedsDifferentPoolCoinsRatherThanDifferentQuotes() {
+        Pool p = retryPool("0x01", "0x" + "ab".repeat(32), "0x" + "cd".repeat(32));
+        PoolRouter.Route first = PoolRouter.route(Collections.singletonList(p), false, new BigDecimal("4"));
+        List<String> failed = BasicPools.poolCoinIds(first);
+        assertEquals(2, failed.size());
+        p.reserveM = new BigDecimal("2000000");
+        PoolRouter.Route repriced = PoolRouter.route(Collections.singletonList(p), false, new BigDecimal("4"));
+        assertNotEquals(first.totalOut, repriced.totalOut);
+        assertFalse(BasicPools.poolCoinsChanged(failed, repriced));
+        p.coinidM = p.coinidM.toUpperCase(java.util.Locale.ROOT);
+        assertFalse(BasicPools.poolCoinsChanged(failed, repriced));
+        p.coinidM = "0x" + "ef".repeat(32);
+        assertTrue("snapshot survives mutation of the original pool", BasicPools.poolCoinsChanged(failed, repriced));
+        List<String> second = BasicPools.poolCoinIds(repriced);
+        p.coinidT = "0x" + "12".repeat(32);
+        assertTrue(BasicPools.poolCoinsChanged(second, repriced));
+    }
+
+    @Test public void retryIgnoresLegOrderAndRequiresCompleteCoinIds() {
+        Pool a = retryPool("0x01", "0x" + "01".repeat(32), "0x" + "02".repeat(32));
+        Pool b = retryPool("0x02", "0x" + "03".repeat(32), "0x" + "04".repeat(32));
+        List<Pool> pools = new ArrayList<>(); pools.add(a); pools.add(b);
+        PoolRouter.Route route = PoolRouter.route(pools, false, new BigDecimal("4"));
+        assertEquals(2, route.allocs.size());
+        List<String> failed = BasicPools.poolCoinIds(route);
+        Collections.reverse(route.allocs);
+        assertFalse(BasicPools.poolCoinsChanged(failed, route));
+        assertFalse(BasicPools.poolCoinsChanged(failed, null));
+        assertFalse(BasicPools.poolCoinsChanged(Collections.emptyList(), route));
+        b.coinidM = null;
+        assertFalse(BasicPools.poolCoinsChanged(failed, route));
     }
 
     /** Owner (2 Dec 2026): a pool swap shows its confirmations in Basic, 1 of 3 … 3 of 3, read from PandaPools' own status line. */
@@ -253,5 +321,20 @@ public class BasicJourneyTest {
         BasicJourney.Journey done = BasicJourney.pool("−90 MINIMA  ·  +0.19 MxUSD", false, false, 3, 5L);
         assertEquals(BasicJourney.End.DONE, done.end);
         assertTrue(done.endBody, done.endBody.contains("3 of 3 confirmations"));
+    }
+
+    /** repriceable() matches TxPost's two "pool moved" messages exactly. If a PandaPools re-vendor rewords them,
+     *  a moved pool would silently stop being retried: this fails first. */
+    @Test public void repriceableMessagesStillMatchVendoredTxPost() throws Exception {
+        java.io.File f = new java.io.File("src/main/java/com/eurobuddha/pandapools/TxPost.java");
+        if (!f.exists()) f = new java.io.File("app/src/main/java/com/eurobuddha/pandapools/TxPost.java");
+        String src = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        String[] moved = {
+            "An input is spent, pending in another transaction, or unreadable. Refresh and verify reserves before retrying. Nothing was signed.",
+            "An input coin was already spent or its proof is invalid. Refresh and retry; nothing was posted." };
+        for (String m : moved) {
+            assertTrue("TxPost no longer says: " + m, src.contains("\"" + m + "\""));
+            assertTrue(m, BasicPools.repriceable(m));
+        }
     }
 }
