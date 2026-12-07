@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/OrderBookTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/OrderBookTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.assertEquals;
@@ -16,7 +16,81 @@ import org.junit.Test;
  */
 public class OrderBookTest {
 
+    @Test public void poolQuotesMatchDesktopIncludingFirstApprovalAndUnusedRecoveryBudget() throws Exception {
+        JSONObject raw = new JSONObject().put("version",1).put("revision",0).put("m","10000").put("u","990")
+                .put("nativeGenesis","0x"+"aa".repeat(32)).put("chainId","31337")
+                .put("token","0x"+"11".repeat(20)).put("vault","0x"+"22".repeat(20));
+        PoolReview.Snapshot snapshot = PoolReview.Snapshot.parse(raw);
+        PoolReview buy = new PoolReview(snapshot,true,"6.25");
+        PoolReview sell = new PoolReview(snapshot,false,"14.375");
+        assertEquals("62.42343900686",PoolReview.plain(buy.receive));
+        assertEquals("0.100122647829658321",PoolReview.plain(buy.price));
+        assertEquals("0.03125",PoolReview.plain(buy.fee));
+        assertEquals("1.413977",PoolReview.plain(sell.receive));
+        assertEquals("0.098363617391304347",PoolReview.plain(sell.price));
+        assertEquals("0.0718745",PoolReview.plain(sell.fee));
+        long[][] cases={{1,0,8600000000000000L,2138000000000000L},{1,1,9000000000000000L,2238000000000000L},
+                {1,6250000,8200000000000000L,2038000000000000L},{0,0,9575000000000000L,1894000000000000L}};
+        for(long[] row:cases) {
+            PoolReview.Gas gas = new PoolReview.Gas(row[0]==1,java.math.BigInteger.valueOf(row[1]),
+                    row[0]==1?buy.usdtAtoms:sell.usdtAtoms,java.math.BigInteger.valueOf(1000000000));
+            assertEquals(row[2],gas.maximum.longValueExact());
+            assertEquals(row[3],gas.estimated.longValueExact());
+            assertEquals(2150000000000000L,gas.recovery.longValueExact());
+        }
+        assertTrue(PoolReview.Snapshot.parse(raw.put("m",10000)) == null);
+    }
+
+    @Test public void nativeFeeConsentMatchesTheEthersTypedDataVector() throws Exception {
+        JSONObject raw=new JSONObject().put("version",1).put("revision",0).put("m","10000").put("u","990")
+                .put("nativeGenesis","0xadd9d1f8b35280a4eb896fc33cb44ca81570ca52d394af053662bc9c4d0f100f").put("chainId","31337")
+                .put("token","0x"+"11".repeat(20)).put("vault","0x"+"22".repeat(20));
+        PoolReview.Snapshot s=PoolReview.Snapshot.parse(raw);
+        PoolReview q=new PoolReview(s,true,"6.25");
+        PoolReview.Gas g=new PoolReview.Gas(true,java.math.BigInteger.ZERO,q.usdtAtoms,java.math.BigInteger.valueOf(1000000000));
+        org.web3j.crypto.Credentials testSigner=org.web3j.crypto.Credentials.create(java.math.BigInteger.ONE.toString(16));
+        JSONObject terms=PoolAgreement.terms(s,q,g,true,"0x"+"33".repeat(20),"0x"+"44".repeat(32),
+                "0x"+"55".repeat(32),testSigner.getAddress(),"0x"+"66".repeat(32),1700000000L);
+        assertEquals("0x893c3bc376fe722ec8fb70da430515db04a56adf63384e801c668627e9cfeb36",terms.getString("digest"));
+        JSONObject request=PoolAgreement.sign(terms,testSigner,"6.25",PoolReview.plain(q.receive),1700000001L);
+        assertEquals("0x9d18323218ecd2ac40f3ae7d8007f305f3a57d75da27d4094121c87f3bc4cc3434db8e4812192d00792e7e94e603eeb7ae4412c378a35401401038e1248ddf921b",request.getString("signature"));
+        String makerSignature="0x59e6974015d8d11fd64165b0a6e41320bafc1c06b66094059b28b1ab688296a407fbd3e95fc09faae63146925a9054d1b3534bab79390f5562b5ff1e751231291b", beneficiary="0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF";
+        assertTrue(PoolAgreement.signedByMaker(terms,makerSignature,beneficiary,1700000001L));
+        assertFalse(PoolAgreement.signedByMaker(terms,makerSignature,beneficiary,1700000900L));
+        JSONObject tampered=new JSONObject(terms.toString());
+        tampered.getJSONObject("message").put("maximumWei","8600000000000001");
+        assertFalse(PoolAgreement.signedByMaker(tampered,makerSignature,beneficiary,1700000001L));
+        assertFalse(PoolAgreement.signedByMaker(terms,request.getString("signature"),testSigner.getAddress(),1700000001L));
+    }
+
     private static final String SYM = Order.PAIR_TOKENS[0];   // "USDT"
+
+    @Test public void poolListingRequiresConfirmedNativeBoardAndMatchingSigner() throws Exception {
+        String key = "ab".repeat(32);
+        JSONObject json = new JSONObject().put("mpk","0x" + key).put("eth","0x" + "34".repeat(20))
+                .put("cid","0x" + "cd".repeat(32) + key);
+        JSONObject pair = new JSONObject("{\"en\":true,\"bids\":[{\"p\":0.1,\"a\":100}],\"asks\":[{\"p\":0.11,\"a\":100}]}");
+        json.put("pairs",new JSONObject().put(Order.POOL_PAIR,pair));
+        Order order = Order.fromJson(json);
+        order.signerPk = "0x" + key;
+        order.createdBlock = 90;
+        order.scanTip = 100;
+        order.market = com.eurobuddha.atomix.TradingContext.MINIMA;
+        assertEquals(1,order.confirmedPool().asks.size());
+        assertFalse(order.hasLiquidity());
+        assertTrue(order.effectiveBids(Order.POOL_PAIR).isEmpty());
+        assertFalse(SwapOrderBook.makerLive(order, "USDT", false));
+        order.market = com.eurobuddha.atomix.TradingContext.MXUSDT;
+        assertTrue(order.confirmedPool() == null);
+        order.market = com.eurobuddha.atomix.TradingContext.MINIMA;
+        order.scanTip = 92;
+        assertTrue(order.confirmedPool() == null);
+        order.scanTip = 1000;
+        assertTrue(order.confirmedPool() == null);
+        order.scanTip = 100;
+        order.signerPk = "0x" + "ef".repeat(32);
+        assertTrue(order.confirmedPool() == null);
+    }
 
     private static Order orderWithLadder() {
         Order o = new Order();

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/EthResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/EthResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -19,7 +19,7 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 public class EthResponderContextTest {
-    static final String HASH="0x"+"AB".repeat(32), PK="0x"+"CD".repeat(32), PEER="0x"+"12".repeat(20), TX="0x"+"34".repeat(32);
+    static final String HASH="0x"+"AB".repeat(32), PK="0x"+"CD".repeat(32), PEER="0x"+"12".repeat(20), TX="0x"+"34".repeat(32), COIN="0x"+"C0".repeat(32);
     TradingContext saved;
     @Before public void before(){saved=TradingContext.active();}
     @After public void after(){TradingContext.setActive(saved,null);}
@@ -35,6 +35,8 @@ public class EthResponderContextTest {
             when(wallet.creds()).thenReturn(Credentials.create("01"));when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18));
             when(rpc.callStr(eq("eth_gasPrice"),any())).thenReturn("0x3b9aca00");when(rpc.baseFeePerGasOrZero()).thenReturn(BigInteger.ZERO);
             when(rpc.latestBlockTimestamp()).thenReturn(System.currentTimeMillis()/1000);
+            // re-review of 0.2.73 (6): the counter-leg lock is a new liability; it reads what the wallet already owes
+            com.eurobuddha.atomix.eth.JournalFixture.install();doReturn("0x0").when(rpc).call(eq("eth_getTransactionCount"),any(JSONArray.class));
             when(ui.post(any())).thenAnswer(i->{((Runnable)i.getArgument(0)).run();return true;});
             engine=new SwapEngine(mock(NodeApi.class),minima,db,wallet,ui,mock(SwapEngine.Notifier.class));engine.setNetwork(rpc,EthNet.MAINNET);engine.setMyMinimaPk(PK);
             Field f=SwapEngine.class.getDeclaredField("io");f.setAccessible(true);((ExecutorService)f.get(engine)).shutdownNow();f.set(engine,worker);
@@ -42,7 +44,11 @@ public class EthResponderContextTest {
             doAnswer(i->{when(worker.isShutdown()).thenReturn(true);List<Runnable> dropped=new ArrayList<>(queue);queue.clear();return dropped;}).when(worker).shutdownNow();
             doAnswer(i->{rows.add(i.getArgument(0));return null;}).when(db).upsertSwap(any());
             Order.Pair pair=new Order.Pair();pair.enable=true;pair.sell=1;order.pairs.put("USDT",pair);engine.setMyOrder(order);
-            coin=new JSONObject().put("tokenid",market.tokenId).put("amount","1").put("tokenamount","1")
+            // review of 0.2.73: the answer re-reads the tip and the taker's coin right before its counter-leg
+            doAnswer(i->{((MinimaHtlc.BlockCb)i.getArgument(0)).ok(100);return null;}).when(minima).currentBlock(any());
+            doAnswer(i->{((java.util.function.Consumer<JSONArray>)i.getArgument(3)).accept(new JSONArray().put(new JSONObject().put("coinid",COIN)));return null;})
+                .when(minima).scanHtlcByHash(anyString(),anyInt(),anyInt(),any(),any());
+            coin=new JSONObject().put("coinid",COIN).put("tokenid",market.tokenId).put("amount","1").put("tokenamount","1")
                 .put("state",new JSONObject().put("0","0xEF").put("1","1").put("2",token).put("3","1000").put("4",PK).put("5",HASH).put("6",PEER).put("7","FALSE"));
         }
         void change(String cause) {
@@ -73,7 +79,7 @@ public class EthResponderContextTest {
         })) {
             f.start();f.coin.put("amount","99").put("tokenamount","99");f.coin.getJSONObject("state").put("1","77");f.run();
             assertEquals(1,f.rows.size());assertEquals("1",f.rows.get(0).buyAmount);assertEquals("1",f.rows.get(0).sellAmount);
-            verify(h.constructed().get(0)).newContract(eq(PK),eq(PEER),eq(HASH),any(),eq(f.token),eq(BigInteger.TEN.pow(6)),eq(BigInteger.TEN.pow(18)),eq(false));
+            verify(h.constructed().get(h.constructed().size()-1)).newContract(eq(PK),eq(PEER),eq(HASH),any(),eq(f.token),eq(BigInteger.TEN.pow(6)),eq(BigInteger.TEN.pow(18)),eq(false));
         }
     }
     @Test public void changedContextDuringRpcCannotPersistOrBroadcast() throws Exception {
@@ -81,7 +87,7 @@ public class EthResponderContextTest {
             MockedConstruction<EthHtlc> h=mockConstruction(EthHtlc.class,(eth,c)->{
                 when(eth.allowance(anyString())).thenAnswer(i->{f.change(cause);return BigInteger.TEN.pow(30);});
             })) {
-            f.start();f.run();assertTrue(f.rows.isEmpty());verify(h.constructed().get(0),never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
+            f.start();f.run();assertTrue(f.rows.isEmpty());for(EthHtlc e:h.constructed())verify(e,never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
         }
     }
     @Test public void guardReachesApproveAndLockAndReceiptsKeepOriginalMarket() throws Exception {
@@ -121,7 +127,7 @@ public class EthResponderContextTest {
                 when(eth.allowance(anyString())).thenAnswer(i->{assertTrue(guards.get(0).getAsBoolean());deal.status=OtcDb.ST_REJECTED;return BigInteger.TEN.pow(30);});
             })) {
                 f.start();f.run();assertFalse(guards.get(0).getAsBoolean());assertTrue(f.rows.isEmpty());
-                verify(h.constructed().get(0),never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
+                for(EthHtlc e:h.constructed())verify(e,never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
             }
         }
     }
@@ -130,7 +136,7 @@ public class EthResponderContextTest {
             when(eth.allowance(anyString())).thenReturn(BigInteger.TEN.pow(30));
         })) {
             doThrow(new IllegalStateException("fixture full")).when(f.db).upsertSwap(any());f.start();f.run();
-            verify(h.constructed().get(0),never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
+            for(EthHtlc e:h.constructed())verify(e,never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
         }
     }
 }

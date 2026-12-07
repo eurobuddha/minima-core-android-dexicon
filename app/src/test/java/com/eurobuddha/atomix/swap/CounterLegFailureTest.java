@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/CounterLegFailureTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/CounterLegFailureTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import com.eurobuddha.atomix.TradingContext;
@@ -21,7 +21,8 @@ import static org.junit.Assert.*;
  */
 public class CounterLegFailureTest {
     TradingContext saved;
-    @Before public void before() {
+    @Before public void before() throws Exception {
+        com.eurobuddha.atomix.eth.JournalFixture.install();   // re-review of 0.2.73 (6): a counter-leg reads the wallet's pending debits
         saved = TradingContext.active(); TradingContext.setActive(TradingContext.MINIMA, null);
         OrderHistory.resetForTest(); SwapEngine.resetDeclineNotifyForTest(); SwapEngine.setHostGate(null);
     }

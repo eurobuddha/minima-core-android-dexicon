@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/SwapStatusVisibilityTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/SwapStatusVisibilityTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -72,7 +72,7 @@ public class SwapStatusVisibilityTest {
 
     @Test public void reasonsAreCleanedAndCapped() {
         assertEquals("a b", SwapEngine.cleanReason("a\nb"));
-        assertEquals(240, SwapEngine.cleanReason("x".repeat(500)).length());
+        assertEquals("x".repeat(240) + " …", SwapEngine.cleanReason("x".repeat(500)));   // no identifier is that long: cut, marked
     }
 
     @Test public void deadlinesFollowTheLockedLeg() {

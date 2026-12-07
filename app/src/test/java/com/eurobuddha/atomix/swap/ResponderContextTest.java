@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/ResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/ResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -136,6 +136,36 @@ public class ResponderContextTest {
                 if(failure.startsWith("POSTED:"))verify(f.db,never()).deleteSwap(anyString());else verify(f.db).deleteSwap(HASH);
                 assertTrue(map("cpInFlight").isEmpty());
             }
+        }
+    }
+    /** 0.2.73 (investigation Part 1 item 4, "2, then the next 2"): the answer slot is freed the moment the lock posts —
+     *  not after it confirms — so a sweep's further parts are answered at once. The row stays (it stops a re-lock). */
+    @Test public void aPostedLockFreesItsAnswerSlotAtOnce() throws Exception {
+        try(Fixture f=new Fixture(TradingContext.MINIMA)) {
+            f.start();f.runUi();f.coins(0);
+            assertTrue("reserved while signing",map("cpInFlight").containsKey(HASH));
+            f.posts.get(0).ok("0x"+"44".repeat(32));
+            assertTrue("freed on post success",map("cpInFlight").isEmpty());
+            assertFalse(map("CP_LOCKING").containsKey(HASH));
+            verify(f.db,never()).deleteSwap(anyString());
+            verify(f.db).logEvent(eq(HASH),eq(SwapDb.EV_CPSENT),eq("minima"),eq("1"),eq("0x"+"44".repeat(32)));
+        }
+    }
+    /** 0.2.73: settlement and answers run during a sweep, so a responder lock must never take a coin the sweep holds
+     *  (a part's coins, the split's inputs, a notice coin). */
+    @Test public void aResponderLockNeverTakesACoinASweepHolds() throws Exception {
+        try(Fixture f=new Fixture(TradingContext.MINIMA)) {
+            SwapEngine.clearPinnedForTest();
+            Field held=SwapEngine.class.getDeclaredField("SWEEP_HELD");held.setAccessible(true);
+            ((Set<String>)held.get(null)).add("0xA1");
+            try {
+                f.start();f.runUi();
+                f.reads.get(0).accept(new JSONArray()
+                        .put(new JSONObject().put("coinid","0xA1").put("amount","5").put("tokenamount","5"))
+                        .put(new JSONObject().put("coinid","0xA2").put("amount","2").put("tokenamount","2")));
+                assertEquals(1,f.posts.size());
+                assertEquals("0xA2",map("cpInFlight").get(HASH));
+            } finally { SwapEngine.clearPinnedForTest(); }
         }
     }
     @Test public void lateBuildFailureCannotDeleteNewAttemptRow() throws Exception {

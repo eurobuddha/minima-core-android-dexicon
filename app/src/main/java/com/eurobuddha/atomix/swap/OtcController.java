@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/OtcController.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/swap/OtcController.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import org.json.JSONObject;
@@ -28,6 +28,10 @@ public final class OtcController {
     // An inbound offer awaiting MY move: the proposer's waiting side expires after EXPIRE_MS, so past that the
     // deal is already dead on their end — an ACCEPT would go to a terminal deal, at a price that only gets staler.
     // Give the user a real window to see it, then age it out like everything else (it used to sit forever).
+    /** Re-review of 0.2.73 (OTC): an EXECUTING deal with a hash but no swap row yet is waiting for its first leg, which
+     *  was signed before the EXECUTE and carries a two-hour timelock. It is abandoned only once that leg can no longer be
+     *  answered: twice the timelock (Minima blocks may run up to twice as slow as their target), not after one hour. */
+    static final long EXECUTE_NO_ROW_MS = 2 * SwapEngine.TIMELOCK_SECS * 1000;
     static final long INBOUND_EXPIRE_MS = 24L * 60 * 60 * 1000;
     private static final long PRUNE_MS  = 24L * 60 * 60 * 1000;   // drop finished deals after this (bound the table)
     private static final long NOTE_MIN_GAP_MS = 30_000;          // coalesce inbound-PROPOSE notification spam
@@ -174,7 +178,7 @@ public final class OtcController {
             if ((!agreed && !implicitAccept) || !matchingTerms(m, d)) return;
             d.hash = m.hash; d.status = OtcDb.ST_EXECUTING; if (!otcDb.replaceDeal(expected, d)) return;
             if (OtcOffer.LP_SELLS_MINIMA.equals(d.side)) {   // instigator locked USDT → find it via getContract
-                engine.addIncomingHashlock(m.hash);
+                engine.addOtcHashlock(m.hash);   // never dropped by the buy-notice TTL (as the JS)
                 engine.checkBuyNow(m.hash);
             }   // else instigator locked mxUSDT → the Minima scan (addressed to my key) finds it; no eth polling needed
             ui.note("OTC executing", "Counterparty locked — locking your side");
@@ -330,7 +334,7 @@ public final class OtcController {
                 String ss = engine.swapStatus(d.hash);
                 if (SwapDb.ST_COMPLETE.equals(ss)) { changeStatus(d, OtcDb.ST_COMPLETE); }
                 else if (SwapDb.ST_REFUNDED.equals(ss) || SwapDb.ST_ERROR.equals(ss)) { changeStatus(d, OtcDb.ST_REJECTED); }
-                else if (ss == null && stale) { changeStatus(d, OtcDb.ST_EXPIRED); }   // a mismatched EXECUTE never produced a swap
+                else if (ss == null && now - d.updated > EXECUTE_NO_ROW_MS) { changeStatus(d, OtcDb.ST_EXPIRED); }   // its first leg can no longer be answered
                 else if (OtcDb.ROLE_INSTIGATOR.equals(d.role) && SwapDb.ST_STARTED.equals(ss)
                         && now - d.created < EXEC_RESEND_WINDOW_MS) resendExecute(d, now);   // leg 1 locked but LP silent → my EXECUTE may have been lost
             } else if (stale && (OtcDb.ST_AGREED.equals(d.status)

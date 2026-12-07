@@ -203,6 +203,34 @@ public class VirtualWalletTest {
         assertEquals(1, calls[0]);
     }
 
+    /** Re-review of AtomiX 0.2.73 (high): the guard was asked BEFORE the post's proof reads, so a deadline that lapsed while
+     *  the node answered them still let postfrom go out. It is asked last: here the chain moves during the proof refresh
+     *  (the guard sees a second coinexport) and nothing is posted. */
+    @Test public void theGuardIsAskedAfterTheProofReadsRightBeforeThePost() throws Exception {
+        AccountKeys k = AccountKeys.fromPhrase(AccountKeysTest.PHRASE, new AccountKeysTest.Mem(), null);
+        org.minima.objects.Coin c = new org.minima.objects.Coin(new org.minima.objects.base.MiniData("0x" + String.format("%064X", 0xC7)),
+                new org.minima.objects.base.MiniData(k.address(0)), new org.minima.objects.base.MiniNumber("5"), new org.minima.objects.base.MiniData("0x00"));
+        String id = c.getCoinID().to0xString();
+        String export = org.minima.objects.base.MiniData.getMiniDataVersion(
+                new org.minima.objects.CoinProof(c, new org.minima.objects.mmr.MMRProof(new org.minima.objects.base.MiniNumber(1)))).to0xString();
+        int[] exports = {0};
+        FakeNode n = new FakeNode() {
+            @Override public JSONObject call(String cmd) throws Exception {
+                if (cmd.startsWith("coinexport coinid:")) { calls.add(cmd); exports[0]++; return new JSONObject().put("status", true).put("response", new JSONObject().put("data", export)); }
+                return super.call(cmd);
+            }
+        };
+        VirtualWallet w = new VirtualWallet(n, k, new Store(), Collections.emptySet());
+        w.handle("txncreate id:late");
+        assertTrue(w.handle("txninput id:late coinid:" + id).getBoolean("status"));
+        assertEquals("the input's proof", 1, exports[0]);
+        int[] seenAt = {-1};
+        try { w.handle("txnpost id:late", () -> { seenAt[0] = exports[0]; return exports[0] < 2; }); fail("a refusal must reach onError"); }
+        catch (VirtualWallet.ToCaller refused) { assertTrue(refused.getMessage().startsWith("Market changed")); }
+        assertEquals("asked after the post's own proof refresh", 2, seenAt[0]);
+        assertFalse("nothing posted", n.calls.stream().anyMatch(cmd -> cmd.startsWith("postfrom")));
+    }
+
     @Test public void alwaysPostsWithMineFalse() throws Exception {
         // stock Minima Core mines mine:true on its UI thread for up to 120 s: never ask it to
         FakeNode n = new FakeNode();

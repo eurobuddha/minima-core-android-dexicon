@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/eth/EthRpc.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/eth/EthRpc.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.eth;
 
 import org.json.JSONArray;
@@ -42,9 +42,23 @@ public final class EthRpc {
     // never see a half-built list (ConcurrentModificationException) if setUrl runs concurrently.
     private volatile java.util.List<String> endpoints = java.util.Collections.emptyList();
 
-    public EthRpc(String url) { setUrl(url); }
+    private final boolean fixedPrivate;
+    public EthRpc(String url) { fixedPrivate=false;setUrl(url); }
+
+    private EthRpc(URL local) {
+        fixedPrivate=true;url=local.toExternalForm();endpoints=java.util.Collections.singletonList(url);
+    }
+    /** A private pool profile has exactly one loopback transport and no public fallback. */
+    public static EthRpc privatePool(String endpoint)throws IOException {
+        URL local=new URL(endpoint);
+        if(!"http".equals(local.getProtocol()) || !"127.0.0.1".equals(local.getHost()) || local.getUserInfo()!=null
+                || local.getPort()<1 || local.getPort()>65535 || !"/".equals(local.getFile()) || local.getRef()!=null)
+            throw new IOException("Expected a loopback private pool endpoint.");
+        return new EthRpc(local);
+    }
 
     public synchronized void setUrl(String url) {
+        if(fixedPrivate)throw new IllegalStateException("The private pool endpoint is pinned.");
         // MA-2/MA-3: force a parseable https URL. A non-http scheme would make callOnce's (HttpURLConnection)
         // cast throw ClassCastException — NOT an IOException, so it would escape the fallback loop and crash the
         // caller; plain http would expose balances / timelock reads to MITM. On a bad value fall back to the
@@ -71,6 +85,7 @@ public final class EthRpc {
 
     /** One call on exactly {@code endpoint} — no fallback, no sticky switch. For evidence that names its source. */
     public Object callOn(String endpoint, String method, JSONArray params) throws IOException {
+        if(fixedPrivate && !url.equals(endpoint))throw new IOException("The private pool endpoint is pinned.");
         return callOnce(endpoint, method, params);
     }
 
@@ -123,7 +138,7 @@ public final class EthRpc {
             JSONObject payload = new JSONObject()
                     .put("jsonrpc", "2.0").put("id", 1).put("method", method)
                     .put("params", params == null ? new JSONArray() : params);
-            c = openConnection(url);
+            c = fixedPrivate ? (HttpURLConnection)new URL(url).openConnection(java.net.Proxy.NO_PROXY) : openConnection(url);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json");
             c.setDoOutput(true);

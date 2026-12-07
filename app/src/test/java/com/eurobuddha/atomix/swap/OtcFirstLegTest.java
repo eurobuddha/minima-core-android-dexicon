@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/OtcFirstLegTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/OtcFirstLegTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.database.sqlite.*;
@@ -32,6 +32,7 @@ public class OtcFirstLegTest {
         final SwapDb swaps;final SQLiteOpenHelper helper;final SwapEngine engine;
         final OtcController controller;final OtcDb.Deal deal;
         Fixture(boolean sell)throws Exception {
+            com.eurobuddha.atomix.eth.JournalFixture.install();   // re-review of 0.2.73 (6): a counter-leg reads the wallet's pending debits
             consent.setup();consent.context.deleteDatabase("atomix.db");swaps=new SwapDb(consent.context);
             Field storage=SwapDb.class.getDeclaredField("helper");storage.setAccessible(true);helper=(SQLiteOpenHelper)storage.get(swaps);
             when(wallet.ready()).thenReturn(true);when(minima.ready()).thenReturn(true);
@@ -87,7 +88,7 @@ public class OtcFirstLegTest {
                 MockedConstruction<EthHtlc> eth=mockConstruction(EthHtlc.class,(mock,c)->when(mock.allowance(anyString())).thenReturn(BigInteger.TEN.pow(30)))) {
             f.consent.sql("CREATE TRIGGER deny_hash BEFORE UPDATE ON otc_deals WHEN NEW.hash != '' BEGIN SELECT RAISE(ABORT,'public fixture'); END");
             f.start();assertTrue(f.posted.isEmpty());
-            if(!sell)verify(eth.constructed().get(0),never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
+            if(!sell)for(EthHtlc e:eth.constructed())verify(e,never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
             assertEquals(OtcDb.ST_AGREED,f.consent.db.getDeal(f.deal.ref).status);
         }
     }
@@ -96,7 +97,7 @@ public class OtcFirstLegTest {
                 MockedConstruction<EthHtlc> eth=mockConstruction(EthHtlc.class,(mock,c)->when(mock.allowance(anyString())).thenReturn(BigInteger.TEN.pow(30)))) {
             f.helper.getWritableDatabase().execSQL("CREATE TRIGGER deny_record BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(IGNORE); END");
             f.start();assertTrue(f.posted.isEmpty());
-            if(!sell)verify(eth.constructed().get(0),never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
+            if(!sell)for(EthHtlc e:eth.constructed())verify(e,never()).newContract(anyString(),anyString(),anyString(),any(),anyString(),any(),any(),anyBoolean());
             assertEquals(OtcDb.ST_AGREED,f.consent.db.getDeal(f.deal.ref).status);
             assertNull(f.swaps.getSwap(HASH));assertNull(f.swaps.getSecret(HASH));assertNull(f.swaps.getRequest(HASH));
         }

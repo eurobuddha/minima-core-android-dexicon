@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/MinimaReceiptTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/MinimaReceiptTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -46,7 +46,8 @@ public class MinimaReceiptTest {
         engine.confirmPendingMinima(); confirmation.accept(2);
         verify(db).setSwapStatus(HASH, SwapDb.ST_COMPLETE);
         verify(db).logEvent(HASH, SwapDb.EV_COLLECT, "minima", "1", TX);
-        verify(minima, never()).claim(any(), anyString(), anyString(), any());
+        verify(minima, never()).claim(any(), anyString(), anyString(), any(MinimaHtlc.RevealGuard.class), any());
+        verify(minima, never()).claim(any(), anyString(), anyString(), any(MinimaHtlc.PostCb.class));
     }
 
     @Test public void storedRefundReceiptOnlyFinalizesAfterConfirmation() {
@@ -66,6 +67,29 @@ public class MinimaReceiptTest {
     @Test public void terminalStateIsRecheckedBeforeDelayedCallback() {
         engine.confirmPendingMinima(); swap.status = SwapDb.ST_COMPLETE; confirmation.accept(3);
         verify(db, never()).setSwapStatus(anyString(), anyString());
+    }
+
+    /** 0.2.73 (investigation Part 1 item 3: a sweep's cards completed one per 90-s poll): every due receipt is checked in
+     *  the same poll, oldest first, at most RECEIPTS_PER_POLL; the rest are checked on the next poll. */
+    @Test public void everyDueReceiptIsCheckedEachPollUpToTheCap() {
+        assertEquals(8, SwapEngine.RECEIPTS_PER_POLL);
+        java.util.List<SwapDb.Swap> swaps = new java.util.ArrayList<>();
+        java.util.Map<String, Consumer<Integer>> answers = new java.util.HashMap<>();
+        for (int k = 0; k < 10; k++) {
+            String h = "0x" + String.format("%064x", 0x100 + k), tx = "0x" + String.format("%064x", 0x200 + k);
+            SwapDb.Swap s = new SwapDb.Swap(); s.hash = h; s.status = SwapDb.ST_CLAIMING; swaps.add(s);
+            SwapDb.Event e = new SwapDb.Event(); e.event = SwapDb.EV_MINIMA_CLAIM_SUBMITTED; e.note = tx; e.token = "0x00"; e.amount = "1";
+            when(db.getSwap(h)).thenReturn(s);
+            when(db.getEvents(h)).thenReturn(Collections.singletonList(e));
+            doAnswer(i -> { answers.put(tx, i.getArgument(1)); return null; }).when(minima).confirmationDepth(eq(tx), any(), any());
+        }
+        when(db.allSwaps()).thenReturn(swaps);
+        engine.confirmPendingMinima();
+        assertEquals("eight checked in one poll", 8, answers.size());
+        for (Consumer<Integer> a : answers.values()) a.accept(2);
+        verify(db, times(8)).setSwapStatus(anyString(), eq(SwapDb.ST_COMPLETE));
+        engine.confirmPendingMinima();
+        assertEquals("the other two on the next poll", 10, answers.size());
     }
 
     @Test public void malformedConfirmationEvidenceIsNotSuccess() throws Exception {
@@ -99,7 +123,7 @@ public class MinimaReceiptTest {
         swap.buyToken = "MINIMA";
         JSONObject coin = new JSONObject().put("coinid", TX).put("tokenid", "0x00").put("amount", "1")
                 .put("state", new JSONObject().put("0", "0xAB").put("1", "1").put("2", "[minima]").put("3", "1000").put("4", "0x0C").put("5", HASH).put("6", "0x01"));
-        doAnswer(i -> { ((MinimaHtlc.PostCb)i.getArgument(3)).ok(TX); return null; }).when(minima).claim(any(), any(), any(), any());
+        doAnswer(i -> { ((MinimaHtlc.PostCb)i.getArgument(3)).ok(TX); return null; }).when(minima).claim(any(), any(), any(), any(MinimaHtlc.PostCb.class));
         engine.checkCanSwapCoin(coin, 200);
         verify(db).logEvent(HASH, SwapDb.EV_MINIMA_CLAIM_SUBMITTED, "0x00", "1", TX);
         verify(db, never()).setSwapStatus(HASH, SwapDb.ST_COMPLETE);

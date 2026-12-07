@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/eth/EthTx.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/eth/EthTx.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.eth;
 
 import org.json.JSONArray;
@@ -94,6 +94,25 @@ public final class EthTx {
         return com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().cancel(rpcFor(rpc),creds,chainId,operation,gasPrice,()->{});
     }
 
+    /** Every attempt's phase of the operation, oldest first ({@link com.eurobuddha.minimaapi.ethereum.EthereumTransactions#phases}). */
+    public static java.util.List<String> journalPhases(long chainId, String owner, String operation) throws Exception {
+        return com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().phases(chainId, owner, operation);
+    }
+    /** The latest attempt's phase ({@link com.eurobuddha.minimaapi.ethereum.EthereumTransactions#phase}). */
+    public static String journalPhase(long chainId, String owner, String operation) throws Exception {
+        return com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().phase(chainId, owner, operation);
+    }
+    /** {@link com.eurobuddha.minimaapi.ethereum.EthereumTransactions#published}: an RPC accepted an attempt of the operation,
+     *  or the mempool or the chain shows one now. Read-only. */
+    public static boolean journalPublished(EthRpc rpc, long chainId, String owner, String operation) throws Exception {
+        return com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().published(rpcFor(rpc), chainId, owner, operation);
+    }
+    /** The operation's latest attempt is signed and not yet settled (POSTING or ACCEPTED): a retry replays exactly it. */
+    public static boolean pendingInJournal(long chainId, String owner, String operation) {
+        try { String p = journalPhase(chainId, owner, operation); return "POSTING".equals(p) || "ACCEPTED".equals(p); }
+        catch (Exception unreadable) { return false; }
+    }
+
     /** Same explicit-price boundary used by ETH Wallet. Never recompute a reviewed fee. */
     public static String send(EthRpc rpc, Credentials creds, long chainId,
                               String to, String data, BigInteger value, BigInteger gasLimit, BigInteger gasPrice,
@@ -101,6 +120,15 @@ public final class EthTx {
         requireAuthorized(authorized);
         requireFees(gasPrice, gasLimit);
         return submit(rpc,creds,chainId,to,data,value,gasLimit,gasPrice,authorized,null);
+    }
+
+    public static String sendCapped(EthRpc rpc,Credentials creds,long chainId,String to,String data,BigInteger value,
+                                    BigInteger gas,BigInteger cap,BigInteger tip,String operation,
+                                    java.util.function.BooleanSupplier authorized) throws Exception {
+        requireAuthorized(authorized);
+        requireFees(cap,gas);
+        return com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().sendCapped(
+                rpcFor(rpc),creds,chainId,to,data,value,gas,cap,tip,operation,()->requireAuthorized(authorized));
     }
 
     private static String submit(EthRpc rpc,Credentials creds,long chainId,String to,String data,BigInteger value,

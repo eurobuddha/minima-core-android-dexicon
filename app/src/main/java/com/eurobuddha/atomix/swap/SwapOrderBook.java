@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/swap/SwapOrderBook.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import com.goterl.lazysodium.LazySodium;
@@ -13,6 +13,7 @@ import com.eurobuddha.comms.NodeApi;
 import com.eurobuddha.atomix.TradingContext;
 import com.eurobuddha.atomix.SwapLog;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -304,6 +305,37 @@ public final class SwapOrderBook {
      *  right before the lock ({@link #liveAt}) — a maker that aged out after the book was shown is refused. */
     public static boolean makerLive(Order cur, String sym, boolean sellMinima, long tip) {
         return liveAt(cur, tip) && makerLive(cur, sym, sellMinima);
+    }
+
+    /** 0.2.73 (investigation Part 2 item 3: a part that waited still locked at the price from review, and a maker that had
+     *  re-priced since declined it — a sell lock then sat two hours to refund). null when the maker's CURRENT levels still
+     *  take this part by the fit its responder applies (sellFit / buyFit, exact decimals): a level whose size covers the
+     *  {@code minimaAmt} and whose price covers the {@code usdtAmt}, and the pair's minimum met. Otherwise why not, with
+     *  the figures. Checked just before each part locks; nothing is reserved, recorded or locked for a part it refuses. */
+    public static String levelCovers(Order cur, String sym, boolean sellMinima, String minimaAmt, String usdtAmt) {
+        if (cur == null) return "that maker is no longer on the book";
+        BigDecimal minima, usdt;
+        try { minima = new BigDecimal(minimaAmt.trim()); usdt = new BigDecimal(usdtAmt.trim()); }
+        catch (RuntimeException bad) { return "this part's amounts are not readable"; }
+        Order.Pair p = cur.pairs.get(sym);
+        String label = cur.market == null ? "" : " " + com.eurobuddha.atomix.TradingContext.shown(cur.market.coinLabel);
+        if (p != null && p.min > 0 && Double.isFinite(p.min) && minima.compareTo(BigDecimal.valueOf(p.min)) < 0)
+            return "that maker's minimum is now " + BigDecimal.valueOf(p.min).stripTrailingZeros().toPlainString() + label;
+        java.util.List<Order.Level> levels = sellMinima ? cur.effectiveBids(sym) : cur.effectiveAsks(sym);
+        Order.Level best = null;
+        for (Order.Level l : levels) {
+            if (l == null || !(l.price > 0) || !(l.amount > 0) || !Double.isFinite(l.price) || !Double.isFinite(l.amount)) continue;
+            if (best == null) best = l;
+            if (minima.compareTo(BigDecimal.valueOf(l.amount)) > 0) continue;   // the level's per-take cap
+            BigDecimal at = minima.multiply(BigDecimal.valueOf(l.price));
+            if (sellMinima ? usdt.compareTo(at) <= 0 : usdt.compareTo(at) >= 0) return null;
+        }
+        String px = usdt.divide(minima.signum() > 0 ? minima : BigDecimal.ONE, 8, java.math.RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString();
+        if (best == null) return "that maker no longer " + (sellMinima ? "buys" : "sells") + label;
+        return "that maker's levels moved: this part " + (sellMinima ? "sells " : "buys ") + minima.stripTrailingZeros().toPlainString() + label
+                + " at " + px + " USDT each, and its best " + (sellMinima ? "bid" : "ask") + " is now "
+                + BigDecimal.valueOf(best.price).stripTrailingZeros().toPlainString() + " for up to "
+                + BigDecimal.valueOf(best.amount).stripTrailingZeros().toPlainString() + label + " per take";
     }
 
     /** Balance-clamped take cap of a single level, in mxUSDT — how much a taker can actually lift from THIS level

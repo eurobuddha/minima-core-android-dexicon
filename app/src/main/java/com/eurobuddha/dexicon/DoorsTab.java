@@ -47,6 +47,12 @@ import java.util.Map;
  */
 @SuppressLint("ViewConstructor")
 public final class DoorsTab extends LinearLayout {
+    /** What a sweep does, as AtomiX MainActivity.SWEEP_POLICY_TEXT (AtomiX 0.2.73 review, low: the dialog said "one at a
+     *  time" and "if one can't start we stop", the opposite of what the sweep does). */
+    static final String SWEEP_POLICY_TEXT = "All parts start at once, each on its own. A part that can't be done safely is"
+            + " refused before anything of it is locked, and the other parts go ahead. Each locked part settles on its own;"
+            + " one the maker never answers refunds automatically after its timelock.";
+
 
     private static final long REFRESH_MS = 60_000;
     private static final long PANEL_GRACE_MS = 30_000;   // AtomiX SWAP_PANEL_GRACE_MS: a finished swap stays this long
@@ -583,7 +589,7 @@ public final class DoorsTab extends LinearLayout {
         TextView wh = t(where, Design.TEXT(), 12f, Design.sans()); wh.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); wh.setTextIsSelectable(true); box.addView(wh);
         TextView note = t((s ? "This locks your " + c + " on Minima now (refund after 144 blocks if the maker never locks)."
                              : "This locks your USDT on Ethereum now (refund after 2 h if the maker never locks).")
-                + " Parts run one at a time. If one can't start we stop and you keep the rest; unmatched parts auto-refund after the timelock. Keep this node running.",
+                + " " + SWEEP_POLICY_TEXT + " Keep this node running.",
                 Design.DIM2(), 11.5f, Design.sans());
         note.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); box.addView(note);
         android.widget.ScrollView sv = new android.widget.ScrollView(act); sv.addView(box);

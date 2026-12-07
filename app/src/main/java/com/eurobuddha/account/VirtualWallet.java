@@ -1373,11 +1373,13 @@ public final class VirtualWallet {
      *  mempool" until the node restarts). The reply's txpowid is then the pre-mining id; the engines reconcile from
      *  the chain (proven on mainnet 9 Nov: AtomiX lock + claim, pool swap/create/close, DEX take). */
     private JSONObject post(TxnRow r) throws Exception {
-        admit();
         refreshProofs(r);
         TxnRow out = new TxnRow(freshId(), r.getTransaction(), r.getWitness());
         String hex = hex(out);
         if (hex.length() > MAX_POST_HEX) return fail("txnpost", "Transaction too large for the node link (" + hex.length() + " chars) — split it. Nothing was posted.");
+        // Re-review of AtomiX 0.2.73 (high): the guard is asked LAST, after the proof reads, right before postfrom — an
+        // engine's deadline must hold at the moment the transaction leaves, not before the node round trips above.
+        admit();
         JSONObject res;
         try { res = node.call("postfrom data:" + hex + " mine:false"); }
         catch (Exception noAnswer) {

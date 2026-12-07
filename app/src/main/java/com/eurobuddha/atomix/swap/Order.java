@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/swap/Order.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import org.json.JSONArray;
@@ -30,6 +30,23 @@ public final class Order {
 
     /** The single trading pair today. Shared by MainActivity + SwapService so config parsing has one home. */
     public static final String[] PAIR_TOKENS = {"USDT"};
+
+    public static final String POOL_PAIR = "PandaPools-MINIMA-USDT-1";
+    // A pool's advertised sizes are alternatives. Its firm quote uses a separate
+    // initiator-funded handshake, so these levels never enter the legacy sweep.
+    private Pair advertisedPool;
+    private PoolReview.Snapshot signedPool;
+    public PoolReview.Snapshot poolSnapshot() { return confirmedPool() == null ? null : signedPool; }
+
+    public Pair confirmedPool() {
+        if (advertisedPool == null || market != com.eurobuddha.atomix.TradingContext.MINIMA
+                || minimaAvail != 0 || usdtAvail != 0 || hasLiquidity()
+                || createdBlock < 0 || scanTip - createdBlock < 3 || !SwapOrderBook.liveAt(this, scanTip)
+                || !minimaPublicKey.matches("0x[0-9a-fA-F]{64}") || !ethAddress.matches("0x[0-9a-fA-F]{40}")
+                || !commsPublicId.matches("0x[0-9a-fA-F]{128}")
+                || !("0x" + commsPublicId.substring(66)).equalsIgnoreCase(signerPk)) return null;
+        return advertisedPool;
+    }
 
     public static final int MAX_LEVELS = 6;   // max ladder tranches per side
 
@@ -484,6 +501,7 @@ public final class Order {
         if (!r.minimaPublicKey.isEmpty() && !MinimaHtlc.isHex(r.minimaPublicKey)) r.minimaPublicKey = "";
         if (!r.ethAddress.isEmpty() && !MinimaHtlc.isHex(r.ethAddress)) r.ethAddress = "";
         r.commsPublicId = o.optString("cid", "");
+        r.signedPool = PoolReview.Snapshot.parse(o.optJSONObject("pool"));
         r.ts = o.optLong("ts", 0);
         r.keepAliveSecs = o.optInt("ka", 0);   // anything absent, non-numeric or out of range is judged as legacy
         JSONObject bal = o.optJSONObject("bal");
@@ -496,7 +514,15 @@ public final class Order {
             for (Iterator<String> it = p.keys(); it.hasNext(); ) {
                 String k = it.next();
                 JSONObject v = p.optJSONObject(k);
-                if (v != null) r.pairs.put(k, pairFromJson(v, 0));
+                if (v == null) continue;
+                Pair pair = pairFromJson(v, 0);
+                if (POOL_PAIR.equals(k)) {
+                    dropDust(pair.bids);
+                    dropDust(pair.asks);
+                    if (pair.enable && (!pair.bids.isEmpty() || !pair.asks.isEmpty())) r.advertisedPool = pair;
+                } else {
+                    r.pairs.put(k, pair);
+                }
             }
         }
         // Received orders: a side with NO advertised funds shows nothing (2026-10-19); a partly backed best level is

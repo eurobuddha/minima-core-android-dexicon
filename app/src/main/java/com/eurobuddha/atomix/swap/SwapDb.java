@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapDb.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/swap/SwapDb.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.ContentValues;
@@ -35,6 +35,10 @@ public final class SwapDb {
     public static final String EV_EXPIRED  = "CPTXN_EXPIRED";  // I refunded an expired leg / saw a secret revealed
     public static final String EV_MINIMA_CLAIM_SUBMITTED = "MINIMA_CLAIM_SUBMITTED";
     public static final String EV_SECRET_OUT = "SECRET_REVEALED";   // initiator: my secret went out in a claim/withdraw (the reveal-margin no longer applies)
+    /** Initiator: a claim carrying my secret was about to be dispatched (written, checked, before it leaves). It does NOT
+     *  lift the reveal margin — nobody may have received it — it only sends the retry down the recovery path, which has
+     *  no new guard in front of it (third review of 0.2.73, F1/F2). */
+    public static final String EV_REVEAL_TRIED = "REVEAL_TRIED";
     public static final String EV_MINIMA_REFUND_SUBMITTED = "MINIMA_REFUND_SUBMITTED";
     // Counterparty amount/token MISMATCH — its OWN event (backport from atomix-mds 0.1.3). It must NEVER be
     // EV_COLLECT: the claim gates on haveCollect, so a mismatch logged as COLLECT let ANY third party poison a
@@ -97,6 +101,11 @@ public final class SwapDb {
     // ================= event log =================
 
     public synchronized void logEvent(String hash, String event, String token, String amount, String txnhash) {
+        recordEvent(hash, event, token, amount, txnhash);
+    }
+    /** {@link #logEvent}, acknowledged: false when the row did not reach the database (third review of 0.2.73, F3: a
+     *  marker that must be on disk before something irreversible happens is written with this, and checked). */
+    public synchronized boolean recordEvent(String hash, String event, String token, String amount, String txnhash) {
         ContentValues v = new ContentValues();
         v.put("hash", norm(hash));
         v.put("event", event);
@@ -104,7 +113,7 @@ public final class SwapDb {
         v.put("amount", amount == null ? "" : amount);
         v.put("txnhash", txnhash == null ? "" : txnhash);
         v.put("eventdate", System.currentTimeMillis());
-        helper.getWritableDatabase().insert("events", null, v);
+        return helper.getWritableDatabase().insert("events", null, v) >= 0;
     }
 
     public synchronized boolean hasEvent(String hash, String event) {

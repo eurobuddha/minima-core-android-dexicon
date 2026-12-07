@@ -86,8 +86,12 @@ android {
         // maker card says "not answered yet". Relay diagnostics: connect/TLS vs reply in HttpTransport, failures logged
         // with the relay's full url (tag DexiconRelay).
         // 0.3.95: verify and install standalone APK updates from the version button.
-        versionCode 396
-        versionName "0.3.96"
+        // 0.3.97: AtomiX 0.2.73 vendored (5230158985549f3a4402f169035ec7357d383857): every sweep part at once, one gas check,
+        // one split for a sell sweep, a buy part tells its maker before its USDT locks, the maker's current level re-checked
+        // per part, settlement runs during a sweep. AtomiX's pool quote classes vendored with it (the vendored Order and
+        // tests read them); its pool trade journals are empty shims (Dexicon never runs them).
+        versionCode 397
+        versionName "0.3.97"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

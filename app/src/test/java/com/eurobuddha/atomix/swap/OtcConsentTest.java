@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/OtcConsentTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/OtcConsentTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.Context;
@@ -213,7 +213,7 @@ public class OtcConsentTest {
     @Test public void expiryCannotOverwriteProgressMadeByTheOtherController() {
         OtcDb.Deal d=create("expiry",OtcDb.ST_EXECUTING);change(d,x->x.hash="ab".repeat(32));
         when(engine.swapStatus(anyString())).thenAnswer(i->{change(other.getDeal(d.ref),x->x.status=OtcDb.ST_COMPLETE);return null;});
-        controller.expireStale(System.currentTimeMillis()+2*60*60*1000);
+        controller.expireStale(System.currentTimeMillis()+OtcController.EXECUTE_NO_ROW_MS+1);
         assertEquals(OtcDb.ST_COMPLETE,db.getDeal(d.ref).status);
     }
     @Test public void failedPersistenceDoesNotSendOrExecute() {

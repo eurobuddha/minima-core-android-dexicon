@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/HonourReplacedOrderTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/HonourReplacedOrderTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.SharedPreferences;
@@ -36,7 +36,8 @@ public class HonourReplacedOrderTest {
     static final String USDT = EthNet.MAINNET.token("USDT").address;
     TradingContext saved;
 
-    @Before public void before() {
+    @Before public void before() throws Exception {
+        com.eurobuddha.atomix.eth.JournalFixture.install();   // re-review of 0.2.73 (6): a counter-leg reads the wallet's pending debits
         saved = TradingContext.active(); TradingContext.setActive(TradingContext.MINIMA, null);
         OrderHistory.resetForTest(); SwapEngine.resetDeclineNotifyForTest(); SwapEngine.setHostGate(null); PublishGate.resetOwedForTest();
     }
@@ -55,8 +56,18 @@ public class HonourReplacedOrderTest {
         final Map<String, Integer> locked = new HashMap<>(), attempts = new HashMap<>(); final SwapEngine engine; final MockedConstruction<EthHtlc> eth;
         /** the next newContract calls throw these, in order (then it answers TX) */
         final Deque<Exception> failures = new ArrayDeque<>();
+        /** runs inside newContract before the journal's authorization check: a lock that waited in the account's queue */
+        Runnable beforeLock = () -> {};
         long tick = 0;
+        /** what the node shows now: the tip of the last poll, and the taker locks still unspent (review of 0.2.73: the
+         *  maker re-reads both right before its counter-leg) */
+        int tipNow = 0; final List<JSONObject> unspent = new ArrayList<>();
         Maker() throws Exception {
+            doAnswer(i -> { ((MinimaHtlc.BlockCb) i.getArgument(0)).ok(tipNow); return null; }).when(minima).currentBlock(any());
+            doAnswer(i -> { org.json.JSONArray a = new org.json.JSONArray();
+                for (JSONObject c : unspent) if (MinimaHtlc.normKey(MinimaHtlc.stateAt(c, 5)).equals(MinimaHtlc.normKey(i.getArgument(0)))) a.put(c);
+                ((java.util.function.Consumer<org.json.JSONArray>) i.getArgument(3)).accept(a); return null; })
+                .when(minima).scanHtlcByHash(anyString(), anyInt(), anyInt(), any(), any());
             when(minima.activeToken()).thenReturn(TradingContext.MINIMA.tokenId); when(wallet.address()).thenReturn(PEER);
             when(wallet.creds()).thenReturn(Credentials.create("01")); when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18));
             when(rpc.callStr(eq("eth_gasPrice"), any())).thenReturn("0x3b9aca00"); when(rpc.baseFeePerGasOrZero()).thenReturn(BigInteger.ZERO);
@@ -79,6 +90,9 @@ public class HonourReplacedOrderTest {
                 when(e.allowance(anyString())).thenReturn(BigInteger.TEN.pow(30));
                 when(e.newContract(anyString(), anyString(), anyString(), any(), anyString(), any(), any(), anyBoolean())).thenAnswer(i -> {
                     attempts.merge(MinimaHtlc.normKey(i.getArgument(2)), 1, Integer::sum);
+                    beforeLock.run();
+                    // the journal checks the client's authorization before signing and broadcast (EthTx.requireAuthorized)
+                    if (c.arguments().size() > 3) EthTx.requireAuthorized((java.util.function.BooleanSupplier) c.arguments().get(3));
                     if (!failures.isEmpty()) throw failures.poll();
                     locked.merge(MinimaHtlc.normKey(i.getArgument(2)), 1, Integer::sum); return TX; });
             });
@@ -91,6 +105,7 @@ public class HonourReplacedOrderTest {
         }
         /** one poll at {@code tip}: the engine's tip, then every visible lock routed to the responder */
         void see(int tip, JSONObject... locks) {
+            tipNow = tip; unspent.clear(); unspent.addAll(Arrays.asList(locks));
             engine.onTip(tip);
             for (JSONObject c : locks) engine.checkCanSwapCoin(c, tip);
             while (!queue.isEmpty()) queue.remove(0).run();
