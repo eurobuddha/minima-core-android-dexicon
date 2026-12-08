@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/SwapStatusVisibilityTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/SwapStatusVisibilityTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -72,7 +72,24 @@ public class SwapStatusVisibilityTest {
 
     @Test public void reasonsAreCleanedAndCapped() {
         assertEquals("a b", SwapEngine.cleanReason("a\nb"));
-        assertEquals(240, SwapEngine.cleanReason("x".repeat(500)).length());
+        assertEquals(240, SwapEngine.cleanReason("x ".repeat(250)).length() + 1);   // cut between words, the space trimmed
+        assertEquals("one word too long to be an identifier is left out whole", "", SwapEngine.cleanReason("x".repeat(500)));
+    }
+
+    /** R1-12 (0.2.73, sixth review): the 240-character cap cuts only between words, so no identifier is ever cut. Each id
+     *  straddles character 240 and comes back whole; a word longer than 130 characters is left out whole. */
+    @Test public void theCapNeverCutsAnIdentifier() {
+        String hex = "0123456789abcdef".repeat(4), lead = "y".repeat(200) + " coin ";
+        String[] ids = {"tx_0x" + hex, "0X" + hex.toUpperCase(java.util.Locale.ROOT), hex,
+                "MxG080CRJB1D4NHGRYGNF7Q52FK7023UM3FUUPVD1W1WCQZSA8MDQ25982N842G", "lock:0x" + hex + "_failed"};
+        for (String id : ids) {
+            assertTrue(id, lead.length() < 240 && lead.length() + id.length() > 240);
+            assertEquals(id, lead + id, SwapEngine.cleanReason(lead + id + " is spent, " + "z".repeat(300)));
+            assertEquals(id, lead + id, SwapEngine.cleanReason(lead + id + ". " + "z".repeat(300)));
+        }
+        assertEquals("y".repeat(200) + " coin", SwapEngine.cleanReason(lead + "0x" + "ab".repeat(200)));
+        assertEquals(lead.trim(), SwapEngine.cleanReason(lead + "a".repeat(131) + " z"));
+        assertEquals(lead + "a".repeat(130), SwapEngine.cleanReason(lead + "a".repeat(130) + " " + "z".repeat(300)));
     }
 
     @Test public void deadlinesFollowTheLockedLeg() {

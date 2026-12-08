@@ -31,12 +31,24 @@ public class DoorHostSweepTest {
                 DoorHost.sweepSummary(Arrays.asList("Part 1 of 1 (5 MxUSD): waiting for change to become spendable"), false, true));
     }
 
-    /** A buy part locked whose maker was NOT told counts as locked in the summary (AtomiX), but the take still alerts. */
-    @Test public void aPartWhoseMakerWasNotToldAlerts() {
-        assertFalse(DoorHost.anyPartShort(Arrays.asList("Part 1 of 1 (5 MxUSD): locked, swap " + HASH)));
-        assertTrue(DoorHost.anyPartShort(Arrays.asList("Part 1 of 1 (5 MxUSD): locked, but its maker could not be told (x) — swap "
-                + HASH + " refunds by itself after its timelock")));
-        assertTrue(DoorHost.anyPartShort(Arrays.asList("Part 1 of 2 (5 MxUSD): locked, swap " + HASH, "Part 2 of 2 (5 MxUSD): failed: x")));
+    /** AtomiX 0.2.73: a buy part locks only once its maker was told first, so its "locked" line is a whole part; a part
+     *  that could not be told was never locked and alerts the take. */
+    @Test public void onlyEveryPartLockedEndsTheTakeWithoutAnAlert() {
+        assertFalse(DoorHost.anyPartShort(Arrays.asList("Part 1 of 1 (5 MxUSD): locked, swap " + HASH + " (its maker was told first)")));
+        assertTrue(DoorHost.anyPartShort(Arrays.asList("Part 1 of 2 (5 MxUSD): locked, swap " + HASH,
+                "Part 2 of 2 (5 MxUSD): not sent: its maker could not be told (no contact id for that maker)")));
+        assertTrue(DoorHost.anyPartShort(Arrays.asList()));
+    }
+
+    /** The one gas check refused the worst-priced parts: the engine ran "Part k of 2", the take shows "of 3" with the
+     *  refused part last, so a part never changes its number between the review and the result. */
+    @Test public void partsTheGasCheckRefusedKeepTheirPlaceAndEveryLineCountsTheWholeSweep() {
+        assertEquals(Arrays.asList("Part 1 of 3 (5 MINIMA): locked, swap " + HASH, "Part 2 of 3 (6 MINIMA): waiting",
+                        "Part 3 of 3 (7 MINIMA): not sent: gas"),
+                DoorHost.withRefused(Arrays.asList("Part 1 of 2 (5 MINIMA): locked, swap " + HASH, "Part 2 of 2 (6 MINIMA): waiting"),
+                        3, Arrays.asList("Part 3 of 3 (7 MINIMA): not sent: gas")));
+        assertEquals("nothing refused: the lines pass unchanged", Arrays.asList("Part 1 of 1 (5 MINIMA): x"),
+                DoorHost.withRefused(Arrays.asList("Part 1 of 1 (5 MINIMA): x"), 1, Arrays.asList()));
     }
 
     /** The maker re-publishes inside its signed ka (900 s) — at 600 s — so takers never drop it; the OTC board keeps 30 min. */

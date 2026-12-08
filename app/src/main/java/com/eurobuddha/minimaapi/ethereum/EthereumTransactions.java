@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/minimaapi/ethereum/EthereumTransactions.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/minimaapi/ethereum/EthereumTransactions.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.minimaapi.ethereum;
 
 import android.content.Context;
@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import org.json.*;
 import org.web3j.crypto.*;
+import org.web3j.crypto.transaction.type.Transaction1559;
 import org.web3j.utils.Numeric;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -51,7 +52,7 @@ public final class EthereumTransactions {
         public final BigInteger nonce,value,gas,price;
         public final String to,data;
         private PendingIntent(SignedRawTransaction tx){
-            nonce=tx.getNonce();value=tx.getValue();gas=tx.getGasLimit();price=tx.getGasPrice();
+            nonce=tx.getNonce();value=tx.getValue();gas=tx.getGasLimit();price=feeCeiling(tx);
             to=tx.getTo().toLowerCase(Locale.ROOT);data=Numeric.prependHexPrefix(tx.getData()).toLowerCase(Locale.ROOT);
         }
     }
@@ -81,7 +82,34 @@ public final class EthereumTransactions {
     /** Authorization throws the caller's existing localized session-change error. */
     public String send(Rpc rpc,Credentials credentials,long chain,String to,String data,BigInteger value,
                        BigInteger gas,BigInteger price,String operation,Runnable authorize) throws Exception {
+        return submit(rpc,credentials,chain,to,data,value,gas,price,null,operation,authorize);
+    }
+
+    /** Read the original signed hash, including after a lost acknowledgement or application restart. */
+    public String poolPaymentHash(long chain,String owner,String operation)throws Exception {
+        if(chain<=0 || owner==null || !owner.matches("0x[0-9a-fA-F]{40}") || operation==null ||
+                !operation.matches("pool:0x[0-9a-f]{64}:(open|reset|approve|buyLock|sellLock|terminal|release)"))
+            throw new IOException("Invalid pool payment lookup.");
+        String address=owner.toLowerCase(Locale.ROOT),key=chain+":"+address;
+        synchronized(locks.computeIfAbsent(key,k->new Object())){
+            for(Row row:load(key,chain,address))if(operation.equals(row.operation))return row.latestHash();
+            return null;
+        }
+    }
+
+    /** One separately authorized pool payment. Its persisted signed transaction is its only attempt. */
+    public String sendCapped(Rpc rpc,Credentials credentials,long chain,String to,String data,BigInteger value,
+                             BigInteger gas,BigInteger cap,BigInteger tip,String operation,Runnable authorize) throws Exception {
+        if(tip==null || cap==null || tip.signum()<0 || tip.compareTo(cap)>0 ||
+                operation==null || !operation.matches("pool:0x[0-9a-f]{64}:(open|reset|approve|buyLock|sellLock|terminal|release)"))
+            throw new IOException("Invalid pool payment identity or fee cap.");
+        return submit(rpc,credentials,chain,to,data,value,gas,cap,tip,operation,authorize);
+    }
+
+    private String submit(Rpc rpc,Credentials credentials,long chain,String to,String data,BigInteger value,
+                          BigInteger gas,BigInteger price,BigInteger tip,String operation,Runnable authorize) throws Exception {
         authorize.run();
+        if(tip==null && opKey(operation).startsWith("pool:"))throw new IOException("A pool payment needs its signed fee limits.");
         String address=credentials.getAddress().toLowerCase(Locale.ROOT);
         String destination=to==null?"":to.toLowerCase(Locale.ROOT);
         String payload=data==null||data.isEmpty()?"0x":data.toLowerCase(Locale.ROOT);
@@ -108,8 +136,12 @@ public final class EthereumTransactions {
                 // A refreshed gas estimate does not turn an unknown payment into a new payment.
                 boolean repeatUnknown=operation==null&&"POSTING".equals(row.phase)
                         &&intent(destination,payload,amount,row.latest().getGasLimit()).equals(row.intent);
+                if(sameOperation && tip!=null && "REVERTED".equals(row.phase))throw new IOException("The pool payment reverted. Its gas was spent.");
+                if(repeatUnknown && capped(row.latest())!=null)continue;
                 if((sameOperation||repeatUnknown)&&!"REVERTED".equals(row.phase)) {
                     if(!intent.equals(row.intent)&&!repeatUnknown)throw new IOException("Saved Ethereum operation differs from this request.");
+                    if(tip!=null && (capped(row.latest())==null || !price.equals(feeCeiling(row.latest())) || !tip.equals(capped(row.latest()).getMaxPriorityFeePerGas())))
+                        throw new IOException("Saved pool fee terms differ from the signed quote.");
                     target=row;
                 }
             }
@@ -121,6 +153,7 @@ public final class EthereumTransactions {
                         // Generic automatic approvals may be needed again after their old allowance was used.
                         if(!"pending".equals(operation))return target.confirmed;
                     }
+                    if(tip!=null && "REVERTED".equals(target.phase))throw new IOException("The pool payment reverted. Its gas was spent.");
                     target=null;
                 }
             }
@@ -129,7 +162,7 @@ public final class EthereumTransactions {
                 SignedRawTransaction saved=target.latest();
                 // Retain the original gas limit and payment. A retry may not exceed either
                 // fee field just reviewed, even when replaying an already signed attempt.
-                if(gas.compareTo(saved.getGasLimit())<0||price.compareTo(saved.getGasPrice())<0)
+                if(gas.compareTo(saved.getGasLimit())<0||price.compareTo(feeCeiling(saved))<0)
                     throw new Uncertain(target.latestHash());
                 gas=saved.getGasLimit();
             }
@@ -138,7 +171,7 @@ public final class EthereumTransactions {
             for(Row row:rows)if(row!=target&&active(row)) {
                 if(settle(rpc,row,address)){save(key,rows,chain,address);continue;}
                 if(known(rpc,row,address)==null) {
-                    if(row.nonce.compareTo(pending)<0)throw new Uncertain(row.latestHash());
+                    if(row.nonce.compareTo(pending)<0 || capped(row.latest())!=null)throw new Uncertain(row.latestHash());
                     authorize.run();
                     broadcast(rpc,row,key,rows,chain,address);
                 }
@@ -146,10 +179,10 @@ public final class EthereumTransactions {
             if(target!=null) {
                 target.phase="POSTING";target.confirmed="";
                 if(target.nonce.compareTo(pending)<0&&known(rpc,target,address)==null)throw new Uncertain(target.latestHash());
-                BigInteger oldPrice=target.latest().getGasPrice();
+                BigInteger oldPrice=feeCeiling(target.latest());
                 // A fee replacement has exactly the same nonce, recipient, value and calldata.
                 // The caller's newly reviewed/automatic fee remains the ceiling; never raise it here.
-                if(price.compareTo(oldPrice.multiply(BigInteger.valueOf(110)).add(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100)))>=0) {
+                if(tip==null && price.compareTo(oldPrice.multiply(BigInteger.valueOf(110)).add(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100)))>=0) {
                     authorize.run();
                     String signed=sign(credentials,chain,target.nonce,destination,payload,amount,gas,price);
                     authorize.run();
@@ -163,13 +196,23 @@ public final class EthereumTransactions {
             BigInteger allocation=pending;
             for(Row row:rows)if(row.nonce.compareTo(allocation)>=0)allocation=row.nonce.add(BigInteger.ONE);
             nonce(allocation,true);authorize.run();
-            String signed=sign(credentials,chain,allocation,destination,payload,amount,gas,price);
+            String signed=tip==null?sign(credentials,chain,allocation,destination,payload,amount,gas,price):
+                    Numeric.toHexString(TransactionEncoder.signMessage(RawTransaction.createTransaction(chain,allocation,gas,destination,amount,payload,tip,price),credentials));
             authorize.run();
             Row row=new Row();row.nonce=allocation;row.operation=operation==null?"":operation;row.intent=intent;
             row.phase="PREPARED";row.versions.add(signed);rows.add(row);
             save(key,rows,chain,address);
             authorize.run();
             row.phase="POSTING";save(key,rows,chain,address);
+            // AtomiX 0.2.73 (sixth review, S1): the last check before the bytes leave, after the durable POSTING write (which
+            // can be slow). A refusal here sent nothing: the row is dropped, as an unsent PREPARED row is, so no later send of
+            // this account re-broadcasts it. If that drop cannot be saved the row stays POSTING and is reported uncertain.
+            try { authorize.run(); }
+            catch(RuntimeException refused) {
+                rows.remove(row);
+                try { save(key,rows,chain,address); } catch(Exception unavailable) { throw new Uncertain(row.latestHash()); }
+                throw refused;
+            }
             return broadcast(rpc,row,key,rows,chain,address);
         }
     }
@@ -190,7 +233,7 @@ public final class EthereumTransactions {
             List<Row> rows=load(key,chain,address);
             Row target=null;
             for(Row row:rows)if(opKey(operation).equals(opKey(row.operation))&&active(row))target=row;
-            if(target==null||!target.cancel.isEmpty())return null;
+            if(target==null||!target.cancel.isEmpty()||capped(target.latest())!=null)return null;
             if(settle(rpc,target,address)){save(key,rows,chain,address);return null;}
             SignedRawTransaction last=target.latest();
             if(price.compareTo(last.getGasPrice().multiply(BigInteger.valueOf(110)).add(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100)))<0)return null;
@@ -219,7 +262,7 @@ public final class EthereumTransactions {
             List<Row> rows=load(key,chain,address);
             Row target=null;
             for(Row row:rows)if(opKey(operation).equals(opKey(row.operation))&&active(row))target=row;
-            if(target==null)return null;
+            if(target==null||capped(target.latest())!=null)return null;
             if(settle(rpc,target,address)){save(key,rows,chain,address);return null;}
             if(target.cancel.isEmpty()) {
                 BigInteger floor=target.latest().getGasPrice().multiply(BigInteger.valueOf(110)).add(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100));
@@ -261,6 +304,24 @@ public final class EthereumTransactions {
     private static String sign(Credentials key,long chain,BigInteger nonce,String to,String data,BigInteger amount,BigInteger gas,BigInteger price) {
         return Numeric.toHexString(TransactionEncoder.signMessage(RawTransaction.createTransaction(nonce,price,gas,to,amount,data),chain,key));
     }
+    private static Transaction1559 capped(SignedRawTransaction tx) {
+        return tx.getTransaction() instanceof Transaction1559?(Transaction1559)tx.getTransaction():null;
+    }
+    private static BigInteger feeCeiling(SignedRawTransaction tx) {
+        Transaction1559 typed=capped(tx);
+        return typed==null?tx.getGasPrice():typed.getMaxFeePerGas();
+    }
+    private static Long chainOf(SignedRawTransaction tx) {
+        Transaction1559 typed=capped(tx);
+        return typed==null?tx.getChainId():Long.valueOf(typed.getChainId());
+    }
+    private static boolean matchesFees(SignedRawTransaction signed,JSONObject tx) throws IOException {
+        Transaction1559 typed=capped(signed);
+        if(typed==null)return signed.getGasPrice().equals(quantity(tx.opt("gasPrice")));
+        return BigInteger.TWO.equals(quantity(tx.opt("type")))
+                && typed.getMaxFeePerGas().equals(quantity(tx.opt("maxFeePerGas")))
+                && typed.getMaxPriorityFeePerGas().equals(quantity(tx.opt("maxPriorityFeePerGas")));
+    }
     private static String intent(String to,String data,BigInteger value,BigInteger gas) {
         return to.toLowerCase(Locale.ROOT)+":"+Numeric.cleanHexPrefix(data).toLowerCase(Locale.ROOT)+":"+value+":"+gas;
     }
@@ -280,9 +341,9 @@ public final class EthereumTransactions {
             if(hash.equalsIgnoreCase(tx.optString("hash"))&&address.equalsIgnoreCase(tx.optString("from"))
                     &&signed.getTo().equalsIgnoreCase(tx.optString("to"))&&signed.getNonce().equals(quantity(tx.opt("nonce")))
                     &&signed.getValue().equals(quantity(tx.opt("value")))&&signed.getGasLimit().equals(quantity(tx.opt("gas")))
-                    &&signed.getGasPrice().equals(quantity(tx.opt("gasPrice")))
+                    &&matchesFees(signed,tx)
                     &&Numeric.cleanHexPrefix(signed.getData()).equalsIgnoreCase(Numeric.cleanHexPrefix(tx.optString("input")))
-                    &&(!tx.has("chainId")||BigInteger.valueOf(signed.getChainId()).equals(quantity(tx.opt("chainId")))))return hash;
+                    &&(!tx.has("chainId")||BigInteger.valueOf(chainOf(signed)).equals(quantity(tx.opt("chainId")))))return hash;
         }catch(Exception unavailable){/* Retain uncertainty. */}
         return null;
     }
@@ -332,20 +393,25 @@ public final class EthereumTransactions {
             if(!Arrays.asList("PREPARED","POSTING","ACCEPTED","CONFIRMED","REVERTED").contains(row.phase))throw new IOException("Invalid Ethereum journal phase");
             JSONArray versions=value.getJSONArray("versions");if(versions.length()==0)throw new IOException("Missing Ethereum signed attempt");
             BigInteger previous=BigInteger.ZERO;
+            boolean pool=opKey(row.operation).startsWith("pool:");
             for(int v=0;v<versions.length();v++) {
                 Object encoded=versions.get(v);if(!(encoded instanceof String)||!((String)encoded).matches("0x(?:[0-9a-f]{2})+")||((String)encoded).length()>140000)throw new IOException("Invalid saved Ethereum transaction");
                 String raw=(String)encoded;RawTransaction decoded=TransactionDecoder.decode(raw);
                 if(!(decoded instanceof SignedRawTransaction))throw new IOException("Unsigned Ethereum journal entry");
                 SignedRawTransaction tx=(SignedRawTransaction)decoded;
-                if(!Long.valueOf(chain).equals(tx.getChainId())||!address.equalsIgnoreCase(tx.getFrom())||!row.nonce.equals(tx.getNonce())
+                Transaction1559 typed=capped(tx);
+                if(pool!=(typed!=null) || (typed==null && !tx.getType().isLegacy()) ||
+                        (typed!=null && (versions.length()!=1 || typed.getMaxPriorityFeePerGas().signum()<0 || typed.getMaxPriorityFeePerGas().compareTo(feeCeiling(tx))>0)))
+                    throw new IOException("Invalid saved Ethereum fee terms");
+                if(!Long.valueOf(chain).equals(chainOf(tx))||!address.equalsIgnoreCase(tx.getFrom())||!row.nonce.equals(tx.getNonce())
                         ||!row.intent.equals(intent(tx.getTo(),tx.getData(),tx.getValue(),tx.getGasLimit()))
-                        ||tx.getGasPrice().compareTo(previous)<=0||tx.getGasPrice().compareTo(MAX_PRICE)>0
+                        ||feeCeiling(tx).compareTo(previous)<=0||feeCeiling(tx).compareTo(MAX_PRICE)>0
                         ||tx.getGasLimit().signum()<=0||tx.getGasLimit().compareTo(MAX_GAS)>0)throw new IOException("Inconsistent Ethereum journal entry");
-                previous=tx.getGasPrice();row.versions.add(raw);
+                previous=feeCeiling(tx);row.versions.add(raw);
             }
             Object cancelled=value.opt("cancel");
             if(cancelled!=null) {
-                if(!(cancelled instanceof String)||!((String)cancelled).matches("0x(?:[0-9a-f]{2})+")||((String)cancelled).length()>1000)throw new IOException("Invalid saved Ethereum cancel");
+                if(pool||!(cancelled instanceof String)||!((String)cancelled).matches("0x(?:[0-9a-f]{2})+")||((String)cancelled).length()>1000)throw new IOException("Invalid saved Ethereum cancel");
                 RawTransaction decoded=TransactionDecoder.decode((String)cancelled);
                 if(!(decoded instanceof SignedRawTransaction))throw new IOException("Unsigned Ethereum journal cancel");
                 SignedRawTransaction tx=(SignedRawTransaction)decoded;

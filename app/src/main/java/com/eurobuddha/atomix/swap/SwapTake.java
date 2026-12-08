@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/swap/SwapTake.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/swap/SwapTake.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import org.json.JSONObject;
@@ -77,6 +77,14 @@ public final class SwapTake {
         return String.join(",", all);
     }
 
+    /** 0.2.73: {@code stored} without {@code market}'s entry for {@code hash}, however its case or 0x prefix was written
+     *  (the engine names a dropped notice by {@link MinimaHtlc#normKey}; the entry keeps the hash as it arrived). */
+    public static String forget(String stored, TradingContext market, String hash) {
+        java.util.List<String> gone = new java.util.ArrayList<>();
+        for (String h : pending(stored, market)) if (MinimaHtlc.normKey(h).equals(MinimaHtlc.normKey(hash))) gone.add(h);
+        return edit(stored, market, null, gone);
+    }
+
     /** Taker → maker: seal the hashlock to the maker's publicId and post it to the take channel. */
     public static void send(NodeApi node, CryptoProvider crypto, String makerPublicId, String myPublicId,
                             String hash, CommsTransport.SendCb cb) {
@@ -88,12 +96,35 @@ public final class SwapTake {
         if (market == null) { cb.onFailed(SwapOrderBook.MARKET_ERROR); return; }
         final String destination = market.takeAddr;
         try {
-            JSONObject j = new JSONObject().put("to", makerPublicId).put("from", myPublicId).put("hash", hash).put("htlc", HTLC);
-            String blob = crypto.seal(makerPublicId, j.toString().getBytes(StandardCharsets.UTF_8));
-            CommsTransport.postBlob(node, destination, CommsTransport.MESSAGE_AMOUNT, CommsTransport.NATIVE, blob, null, cb);
+            CommsTransport.postBlob(node, destination, CommsTransport.MESSAGE_AMOUNT, CommsTransport.NATIVE,
+                    sealTake(crypto, makerPublicId, myPublicId, hash), null, cb);
         } catch (Exception e) {
             cb.onFailed("take send: " + e.getMessage());
         }
+    }
+
+    /** The sealed take {@code {to, from, hash, htlc}} — the wire is unchanged by 0.2.73 (only WHEN it is sent moved). */
+    static String sealTake(CryptoProvider crypto, String makerPublicId, String myPublicId, String hash) throws Exception {
+        JSONObject j = new JSONObject().put("to", makerPublicId).put("from", myPublicId).put("hash", hash).put("htlc", HTLC);
+        return crypto.seal(makerPublicId, j.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 0.2.73: the same take, paid from exactly one pinned MINIMA coin ({@code coin} = {coinid, amount}) — a buy sweep's
+     *  part, so parallel notices never pick one coin. {@code onSent} only for a posted transaction with its txpowid. */
+    public static void sendFromCoin(MinimaHtlc minima, CryptoProvider crypto, String makerPublicId, String myPublicId,
+                                    String hash, TradingContext market, String[] coin, CommsTransport.SendCb cb) {
+        if (market == null) { cb.onFailed(SwapOrderBook.MARKET_ERROR); return; }
+        final String blob;
+        try { blob = sealTake(crypto, makerPublicId, myPublicId, hash); }
+        catch (Exception e) { cb.onFailed("take send: " + e.getMessage()); return; }
+        minima.postFromCoin(coin[0], coin[1], market.takeAddr, CommsTransport.MESSAGE_AMOUNT, blob,
+                () -> market == TradingContext.active(), new MinimaHtlc.PostCb() {
+            @Override public void ok(String txpowid) {
+                if (txpowid != null && txpowid.matches("(?i)0x[0-9a-f]{64}")) cb.onSent(txpowid);
+                else cb.onFailed("the node gave no transaction id for the notice");
+            }
+            @Override public void err(String msg) { cb.onFailed(msg != null && msg.startsWith("POSTED:") ? "outcome unknown: " + msg.substring(7) : msg); }
+        });
     }
 
     /** Maker → taker on the same channel: why a buy was not locked ({@code state} = retrying | declined). The

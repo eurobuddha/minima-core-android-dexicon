@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/atomix/swap/ParallelSellSweepTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/ParallelSellSweepTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -53,6 +53,12 @@ public class ParallelSellSweepTest {
      *  coin at depth 3 (and no longer unconfirmed). */
     List<String> unconfirmedReads = new ArrayList<>();
     int coinReadCount;
+    /** Each splitExact call: inputs, total, amounts, tokenid, callback (answered by the test). */
+    final List<Object[]> splits = new ArrayList<>();
+    /** What confirmationDepth answers for the split, read by read (the last one repeats). */
+    List<Integer> depthReads = Collections.singletonList(0);
+    int depthReadCount;
+    static final String SPLIT_TX = "0x" + "5b".repeat(32);
 
     @Before public void setup() {
         saved = TradingContext.active();
@@ -100,7 +106,28 @@ public class ParallelSellSweepTest {
         }).when(minima).mySpendableCoins(any(), any());
         doAnswer(i -> { ((Consumer<MinimaHtlc.TokenBalance>) i.getArgument(0)).accept(new MinimaHtlc.TokenBalance(1, "0", "0", unconfirmed)); return null; })
                 .when(minima).tokenBalance(any(), any());
+        doAnswer(i -> {
+            splits.add(new Object[]{new ArrayList<>((List<String>) i.getArgument(0)), i.getArgument(1),
+                    new ArrayList<>((List<String>) i.getArgument(2)), i.getArgument(3), i.getArgument(5)});
+            return null;
+        }).when(minima).splitExact(anyList(), any(), anyList(), any(), any(java.util.function.BooleanSupplier.class), any(MinimaHtlc.PostCb.class));
+        doAnswer(i -> {
+            ((Consumer<Integer>) i.getArgument(1)).accept(depthReads.get(Math.min(depthReadCount++, depthReads.size() - 1)));
+            return null;
+        }).when(minima).confirmationDepth(anyString(), any(), any());
     }
+
+    /** The node refuses every split before posting it (nothing went out). */
+    private void splitRefused() {
+        doAnswer(i -> {
+            splits.add(new Object[]{new ArrayList<>((List<String>) i.getArgument(0)), i.getArgument(1),
+                    new ArrayList<>((List<String>) i.getArgument(2)), i.getArgument(3), i.getArgument(5)});
+            ((MinimaHtlc.PostCb) i.getArgument(5)).err("The node did not validate the complete transaction and signatures. Nothing was posted.");
+            return null;
+        }).when(minima).splitExact(anyList(), any(), anyList(), any(), any(java.util.function.BooleanSupplier.class), any(MinimaHtlc.PostCb.class));
+    }
+
+    private MinimaHtlc.PostCb splitCb(int split) { return (MinimaHtlc.PostCb) splits.get(split)[4]; }
 
     @After public void cleanup() {
         SwapEngine.ageStartMarkersForTest(SwapEngine.START_MARKER_TTL_MS + 1);
@@ -118,6 +145,14 @@ public class ParallelSellSweepTest {
         JSONArray a = new JSONArray();
         for (int k = 0; k < amounts.length; k++)
             a.put(new JSONObject().put("coinid", coin(k + 1)).put("tokenid", TradingContext.MXUSDT.tokenId).put("amount", "0.0000001").put("tokenamount", amounts[k]));
+        return a;
+    }
+
+    /** Coins numbered from {@code first}: the split's exact outputs once spendable. */
+    static JSONArray coinsFrom(int first, String... amounts) throws Exception {
+        JSONArray a = new JSONArray();
+        for (int k = 0; k < amounts.length; k++)
+            a.put(new JSONObject().put("coinid", coin(first + k)).put("tokenid", TradingContext.MXUSDT.tokenId).put("amount", "0.0000001").put("tokenamount", amounts[k]));
         return a;
     }
 
@@ -143,13 +178,23 @@ public class ParallelSellSweepTest {
 
     // ------------------------------------------------------------------------------------------------ parallel locks
 
-    @Test public void threePartsWithThreeCoinsLockAtOnceBestPriceFirst() throws Exception {
+    /** Lead's decision (h): the parts are planned at once and each locks as soon as the part before it has had its lock
+     *  post answered — never waiting on a maker or a confirmation, and with no poll in between. */
+    @Test public void threePartsWithThreeCoinsLockOneAfterAnotherBestPriceFirst() throws Exception {
         coinReads.add(coins("9", "5", "7"));
         Handler ui = mock(Handler.class);   // no poll ever runs: everything below happens in the sweep's first step
         when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });
         engine = rebuild(ui);
         sweep("5", "7", "9");   // best price first, as the sweep planner orders them (never by size)
-        assertEquals("all three locks are out at once, before any has answered and with no poll", 3, locks.size());
+        assertEquals("one lock post on the node at a time", 1, locks.size());
+        assertEquals(Collections.singletonList(0), started);
+        assertEquals("Part 2 of 3 (7 MxUSD): queued: locks once the part before it has posted its lock", lastLines.get(1));
+        assertEquals("every planned coin is pinned while its part waits", new HashSet<>(Arrays.asList(coin(1), coin(2), coin(3))), SwapEngine.pinnedForTest());
+        assertFalse("no consolidation while parts hold coins", SwapEngine.beginConsolidate());
+        cbOf(0).ok("0x" + "ee".repeat(32));
+        assertEquals("part 1's post answered: part 2 locks, nothing waited on a confirmation", 2, locks.size());
+        cbOf(1).ok("0x" + "ee".repeat(32));
+        assertEquals(3, locks.size());
         assertEquals(1, coinReadCount);
         assertEquals(Arrays.asList(0, 1, 2), started);
         assertEquals(Collections.singletonList(coin(2)), coinsOf(0));   // the 5 coin for the 5 part
@@ -157,9 +202,7 @@ public class ParallelSellSweepTest {
         assertEquals(Collections.singletonList(coin(1)), coinsOf(2));
         assertEquals("5", locks.get(0)[1]);
         assertFalse(finished);
-        assertEquals(new HashSet<>(Arrays.asList(coin(1), coin(2), coin(3))), SwapEngine.pinnedForTest());
-        assertFalse("no consolidation while parts hold coins", SwapEngine.beginConsolidate());
-        for (int k = 0; k < 3; k++) cbOf(k).ok("0x" + "ee".repeat(32));
+        cbOf(2).ok("0x" + "ee".repeat(32));
         assertTrue(finished);
         for (int k = 0; k < 3; k++) assertEquals("Part " + (k + 1) + " of 3 (" + (5 + 2 * k) + " MxUSD): locked, swap " + locks.get(k)[3], lastLines.get(k));
         assertTrue("a posted lock's coins are spent in the mempool: released", SwapEngine.pinnedForTest().isEmpty());
@@ -180,68 +223,151 @@ public class ParallelSellSweepTest {
         return polls;
     }
 
-    /** 30 Nov 2026: one 110.1 coin; part 1 (0.007708, best price) takes it; part 2 (110.092292) needs part 1's change.
-     *  0.2.54 (review of 0.2.53): the node modelled as it is — part 1's change is in NO balance while its lock sits in the
-     *  mempool, then unconfirmed once mined, then a spendable coin at depth 3. 0.2.53 dropped part 1's change from what
-     *  was still coming the moment part 1 answered, so the first poll found nothing coming and reported part 2 unfundable:
-     *  the 30 Nov incident again. */
-    @Test public void theThirtiethOfNovemberLocksTheBestPartFirstAndTheOtherWhenItsChangeIsSpendable() throws Exception {
-        coinReads.add(coins("110.1"));                                   // read 1: the sweep's first plan
-        coinReads.add(new JSONArray()); coinReads.add(new JSONArray());  // reads 2-3: the lock in the mempool
-        coinReads.add(new JSONArray()); coinReads.add(new JSONArray());  // reads 4-5: mined, depth 1-2
-        coinReads.add(changeCoin(9, "110.092292"));                      // read 6: depth 3, spendable
-        unconfirmedReads.addAll(Arrays.asList("0", "0", "0", "110.092292", "110.092292", "0"));
+    /** 0.2.73 (owner, 7 Dec 2026): parts the free coins cannot fund get one exact coin each from ONE self-send split
+     *  to the wallet's own address; its inputs are held until it is mined; after one 3-block wait every part locks in the
+     *  same poll. The 30 Nov wallet: one 110.1 coin, parts 0.007708 (best price) and 110.092292. Before 0.2.73 part 2
+     *  waited for part 1's change (a second hop); now both wait one hop and lock together. */
+    @Test public void theThirtiethOfNovemberSplitsOnceAndBothPartsLockTogether() throws Exception {
+        coinReads.add(coins("110.1"));                                   // read 1: the plan → the split
+        coinReads.add(new JSONArray()); coinReads.add(new JSONArray());  // reads 2-3: the split in the mempool
+        coinReads.add(new JSONArray());                                  // read 4: mined, its coins 1 deep
+        coinReads.add(coinsFrom(7, "0.007708", "110.092292"));          // read 5: 3 deep, one exact coin per part
+        depthReads = Arrays.asList(0, 0, 1);
         List<Runnable> polls = heldPolls();
         sweep("0.007708", "110.092292");
-        assertEquals("only the best-priced part can be funded now", 1, locks.size());
-        assertEquals(Collections.singletonList(coin(1)), coinsOf(0));
-        assertTrue(lastLines.get(1), lastLines.get(1).contains("waiting for change to become spendable (have 0 MxUSD spendable, need 110.092292 MxUSD)"));
+        assertEquals("nothing locks before the parts' own coins exist", 0, locks.size());
+        assertEquals("ONE split", 1, splits.size());
+        assertEquals(Collections.singletonList(coin(1)), splits.get(0)[0]);
+        assertEquals("110.1", splits.get(0)[1]);
+        assertEquals("one exact output per part, best price first", Arrays.asList("0.007708", "110.092292"), splits.get(0)[2]);
+        assertEquals(TradingContext.MXUSDT.tokenId, splits.get(0)[3]);
+        assertTrue("its input is held while the split is unmined", SwapEngine.pinnedForTest().contains(coin(1)));
+        assertTrue("its exact outputs are pinned from the moment it is built",
+                SwapEngine.pinnedForTest().containsAll(SwapEngine.splitOutputIds(coin(1), 2)));
+        splitCb(0).ok(SPLIT_TX);
+        for (String l : lastLines) assertTrue(l, l.contains("waiting for its own coin"));
+        polls.remove(0).run(); polls.remove(0).run();   // depth 0 twice: still unmined, still held
+        assertTrue(lastLines.get(0), lastLines.get(0).contains("the split (txpow " + SPLIT_TX + ") is not in a block yet"));
+        assertTrue(SwapEngine.pinnedForTest().contains(coin(1)));
+        polls.remove(0).run();                          // depth 1: mined, its input is spent on chain
+        assertFalse("released once mined", SwapEngine.pinnedForTest().contains(coin(1)));
+        assertTrue(lastLines.get(1), lastLines.get(1).contains("from the split (txpow " + SPLIT_TX + ") to be 3 blocks deep"));
+        assertEquals(0, locks.size());
+        polls.remove(0).run();                          // 3 deep: both planned in this one poll
+        assertEquals("part 1 locks at once", 1, locks.size());
         cbOf(0).ok("0x" + "ee".repeat(32));
-        polls.remove(0).run();   // the change is in the mempool: in no balance at all
-        assertFalse("part 2 still waits for part 1's change", finished);
-        assertTrue(lastLines.get(1), lastLines.get(1).contains("waiting for change to become spendable"));
-        while (!polls.isEmpty() && locks.size() < 2) polls.remove(0).run();
-        assertEquals(2, locks.size());
-        assertEquals("part 2 locks from part 1's change, once spendable", Collections.singletonList(coin(9)), coinsOf(1));
+        assertEquals("part 2 the moment part 1's lock post is answered", 2, locks.size());
+        assertEquals(Collections.singletonList(coin(7)), coinsOf(0));
+        assertEquals(Collections.singletonList(coin(8)), coinsOf(1));
+        assertEquals("0.007708", locks.get(0)[1]);
         assertEquals("110.092292", locks.get(1)[1]);
-        assertEquals("five polls: two in the mempool, two mined, then spendable", 6, coinReadCount);
         cbOf(1).ok("0x" + "ef".repeat(32));
         assertTrue(finished);
         assertTrue(lastLines.get(0).endsWith(": locked, swap " + hash(1)));
         assertTrue(lastLines.get(1).endsWith(": locked, swap " + hash(2)));
+        assertTrue("nothing stays held", SwapEngine.pinnedForTest().isEmpty());
     }
 
-    /** Review of 0.2.53: three parts on ONE coin. Each hop of change needs mining plus 3 blocks; here each takes 20 polls
-     *  (200 s), two hops 400 s against a 300-s wait. Every lock restarts the wait of the parts still waiting. */
-    @Test public void threePartsOnOneCoinEachLockRestartsTheWait() throws Exception {
+    /** Review of 0.2.53's case (three parts on ONE coin, two hops of change, 400 s): now one split, one hop. */
+    @Test public void threePartsOnOneCoinAreSplitOnceAndAllLockInTheSamePoll() throws Exception {
         coinReads.add(coins("30"));
-        for (int k = 0; k < 20; k++) coinReads.add(new JSONArray());
-        coinReads.add(changeCoin(8, "20"));
-        for (int k = 0; k < 20; k++) coinReads.add(new JSONArray());
-        coinReads.add(changeCoin(9, "10"));
+        coinReads.add(new JSONArray());
+        coinReads.add(coinsFrom(7, "10", "10", "10"));
+        depthReads = Collections.singletonList(1);
         List<Runnable> polls = heldPolls();
         sweep("10", "10", "10");
-        cbOf(0).ok("0x" + "ee".repeat(32));
-        int answered = 1;
-        while (!polls.isEmpty() && !finished) {
-            polls.remove(0).run();
-            while (answered < locks.size()) cbOf(answered++).ok("0x" + "ee".repeat(32));
-        }
-        assertEquals("part 3 locks from part 2's change", 3, locks.size());
-        assertEquals(Collections.singletonList(coin(8)), coinsOf(1));
-        assertEquals(Collections.singletonList(coin(9)), coinsOf(2));
+        assertEquals(1, splits.size());
+        assertEquals(Arrays.asList("10", "10", "10"), splits.get(0)[2]);
+        assertEquals("30", splits.get(0)[1]);
+        splitCb(0).ok(SPLIT_TX);
+        polls.remove(0).run();   // mined, 1 deep
+        assertEquals(0, locks.size());
+        polls.remove(0).run();   // 3 deep
+        for (int k = 0; k < 3; k++) { assertEquals(k + 1, locks.size()); cbOf(k).ok("0x" + "ee".repeat(32)); }
+        Set<String> used = new HashSet<>();
+        for (int k = 0; k < 3; k++) { assertEquals(1, coinsOf(k).size()); assertTrue(used.add(coinsOf(k).get(0))); }
+        assertEquals(new HashSet<>(Arrays.asList(coin(7), coin(8), coin(9))), used);
         assertTrue(finished);
         for (String l : lastLines) assertTrue(l, l.contains(": locked, swap "));
     }
 
-    /** The restarted wait is bounded: a part that never becomes fundable is still not sent once a whole wait passes with
-     *  no lock — the restart happens only when a part locks (or may have), and each part answers once. */
-    @Test public void aWaitRestartedByALockStillEnds() throws Exception {
-        coinReads.add(coins("30")); coinReads.add(new JSONArray());   // then spent in the mempool: never offered again
+    /** Leftover coins that cover the unfunded parts are split; a part a coin funds whole locks at once, unsplit. */
+    @Test public void onlyTheLeftoverCoinsAreSplitWhenTheyCoverTheUnfundedParts() throws Exception {
+        coinReads.add(coins("5", "20"));
+        List<Runnable> polls = heldPolls();
+        sweep("5", "7", "8");
+        assertEquals("the 5 part locks at once from its own coin", 1, locks.size());
+        assertEquals(Collections.singletonList(coin(1)), coinsOf(0));
+        assertEquals(1, splits.size());
+        assertEquals(Collections.singletonList(coin(2)), splits.get(0)[0]);
+        assertEquals(Arrays.asList("7", "8"), splits.get(0)[2]);
+        assertTrue(polls.size() > 0);
+    }
+
+    /** The whole-sweep cap scales with the part count (15 min + 3 min per part beyond the first) and starts when the
+     *  split is MINED, not when the sweep started. */
+    @Test public void theWholeSweepsCapScalesWithItsPartsAndStartsWhenTheSplitIsMined() throws Exception {
+        assertEquals(15 * 60_000L, SwapEngine.sellSweepWaitCapMs(1));
+        assertEquals(21 * 60_000L, SwapEngine.sellSweepWaitCapMs(3));
+        assertEquals(30 * 60_000L, SwapEngine.sellSweepWaitCapMs(6));
+        coinReads.add(coins("30")); coinReads.add(new JSONArray());   // the split's coins never become spendable
+        int unmined = 12;
+        List<Integer> depths = new ArrayList<>();
+        for (int k = 0; k < unmined; k++) depths.add(0);
+        depths.add(1);
+        depthReads = depths;
+        List<Runnable> polls = heldPolls();
+        sweep("10", "10", "10");
+        splitCb(0).ok(SPLIT_TX);
+        for (int k = 0; k <= unmined; k++) polls.remove(0).run();   // the last of these sees it mined
+        int cap = (int) (SwapEngine.sellSweepWaitCapMs(3) / SwapEngine.SENDABLE_POLL_MS);
+        int after = 0;
+        while (!polls.isEmpty() && !finished) { polls.remove(0).run(); after++; }
+        assertTrue(finished);
+        assertEquals("the cap counts from the mining, whatever the wait before it", cap, after);
+        for (String l : lastLines) assertTrue(l, l.contains("not sent: its coin from the split did not become spendable in time"));
+        assertEquals(0, locks.size());
+    }
+
+    /** A split that never reaches a block ends the sweep anyway: the cap plus SPLIT_MINE_MAX_MS, saying why. */
+    @Test public void aSplitThatNeverReachesABlockEndsTheSweepAtTheCapPlusItsMiningWait() throws Exception {
+        coinReads.add(coins("30")); coinReads.add(new JSONArray());
+        depthReads = Collections.singletonList(0);
         List<Runnable> polls = heldPolls();
         sweep("10", "10");
+        splitCb(0).ok(SPLIT_TX);
+        int n = 0;
+        while (!polls.isEmpty() && !finished) { polls.remove(0).run(); n++; }
+        assertTrue(finished);
+        assertEquals((SwapEngine.sellSweepWaitCapMs(2) + SwapEngine.SPLIT_MINE_MAX_MS) / SwapEngine.SENDABLE_POLL_MS, n);
+        assertEquals("Part 1 of 2 (10 MxUSD): not sent: its coin from the split did not confirm in time (split txpow " + SPLIT_TX + ")", lastLines.get(0));
+        assertTrue("released when the sweep ends: a coin the split spends in the mempool is never read as free (checkmempool)", SwapEngine.pinnedForTest().isEmpty());
+    }
+
+    /** A split the node refused falls back to the change wait (the pre-0.2.73 path), inputs released. */
+    @Test public void aRefusedSplitReleasesItsInputsAndTheSweepWaitsForChangeInstead() throws Exception {
+        coinReads.add(coins("30"));
+        splitRefused();
+        List<Runnable> polls = heldPolls();
+        sweep("10", "10");
+        assertTrue("its inputs and outputs are released", SwapEngine.pinnedForTest().isEmpty());
+        polls.remove(0).run();
+        assertEquals("part 1 locks from the whole coin on the next poll", 1, locks.size());
+        assertEquals(Collections.singletonList(coin(1)), coinsOf(0));
+        assertTrue(lastLines.get(1), lastLines.get(1).contains("waiting for change"));
+        assertEquals("never a second split", 1, splits.size());
+    }
+
+    /** The restarted wait is bounded (the change path, after a refused split): a part that never becomes fundable is still
+     *  not sent once a whole wait passes with no lock — the restart happens only when a part locks (or may have). */
+    @Test public void aWaitRestartedByALockStillEnds() throws Exception {
+        coinReads.add(coins("30")); coinReads.add(coins("30")); coinReads.add(new JSONArray());
+        splitRefused();
+        List<Runnable> polls = heldPolls();
+        sweep("10", "10");
+        polls.remove(0).run();   // the refused split's plan locked nothing; this one locks part 1
         int waitPolls = (int) (SwapEngine.SENDABLE_WAIT_MS / SwapEngine.SENDABLE_POLL_MS);
-        for (int k = 0; k < waitPolls - 2; k++) polls.remove(0).run();
+        for (int k = 0; k < waitPolls - 3; k++) polls.remove(0).run();
         assertFalse(finished);
         cbOf(0).ok("0x" + "ee".repeat(32));   // late answer: the wait starts over
         for (int k = 0; k < waitPolls - 2; k++) { assertFalse("still inside the restarted wait", finished); polls.remove(0).run(); }
@@ -252,38 +378,15 @@ public class ParallelSellSweepTest {
         assertEquals("the first plan, then two waits' worth of polls", 1 + (waitPolls - 2) + waitPolls + 1, coinReadCount);
     }
 
-    /** 0.2.55: however many locks restart the per-part wait, the sweep's waiting ends at SELL_SWEEP_MAX_WAIT_MS in total
-     *  (settlement stands down while a sweep runs). Five parts chained on one coin, each change arriving 28 polls after
-     *  its lock: the last part is not sent at the limit instead of getting a fifth five minutes. */
-    @Test public void theWholeSweepsWaitingIsBoundedHoweverManyLocksRestartIt() throws Exception {
-        coinReads.add(coins("50"));
-        for (int part = 0; part < 4; part++) {
-            for (int k = 0; k < 28; k++) coinReads.add(new JSONArray());
-            coinReads.add(changeCoin(8 + part, String.valueOf(40 - 10 * part)));
-        }
-        for (int k = 0; k < 28; k++) coinReads.add(new JSONArray());   // part 5's change would need a fifth wait
-        List<Runnable> polls = heldPolls();
-        sweep("10", "10", "10", "10", "10");
-        cbOf(0).ok("0x" + "ee".repeat(32));
-        int answered = 1;
-        while (!polls.isEmpty() && !finished) {
-            polls.remove(0).run();
-            while (answered < locks.size()) cbOf(answered++).ok("0x" + "ee".repeat(32));
-        }
-        int limit = (int) (SwapEngine.SELL_SWEEP_MAX_WAIT_MS / SwapEngine.SENDABLE_POLL_MS);
-        assertTrue(finished);
-        assertTrue("stopped at the total limit, read " + coinReadCount + " times", coinReadCount <= limit + 2);
-        assertEquals("four parts locked inside the limit", 4, locks.size());
-        assertTrue(lastLines.get(4), lastLines.get(4).contains("not sent: its change did not become spendable in time"));
-    }
-
     /** A lock that MAY have gone out restarts the wait too (its change may come), and keeps its change counted. */
     @Test public void aLockThatMayHaveGoneOutRestartsTheWait() throws Exception {
-        coinReads.add(coins("30")); coinReads.add(new JSONArray());
+        coinReads.add(coins("30")); coinReads.add(coins("30")); coinReads.add(new JSONArray());
+        splitRefused();
         List<Runnable> polls = heldPolls();
         sweep("10", "10");
+        polls.remove(0).run();
         int waitPolls = (int) (SwapEngine.SENDABLE_WAIT_MS / SwapEngine.SENDABLE_POLL_MS);
-        for (int k = 0; k < waitPolls - 2; k++) polls.remove(0).run();
+        for (int k = 0; k < waitPolls - 3; k++) polls.remove(0).run();
         cbOf(0).err("POSTED:" + NodeApi.ERR_WRITE_UNCERTAIN);
         for (int k = 0; k < waitPolls - 2; k++) { assertFalse("still waiting: part 1's change may be coming", finished); polls.remove(0).run(); }
         assertFalse("still waiting: part 1's change may be coming", finished);
@@ -325,9 +428,10 @@ public class ParallelSellSweepTest {
     @Test public void aRefusedMiddlePartDoesNotStopThePartsAfterIt() throws Exception {
         coinReads.add(coins("5", "7", "9"));
         sweep("5", "7", "9");
-        assertEquals(3, locks.size());
+        cbOf(0).ok("0x01");
         cbOf(1).err("The node did not validate the complete transaction and signatures. Nothing was posted.");   // before txnpost
-        cbOf(0).ok("0x01"); cbOf(2).ok("0x02");
+        assertEquals("a refused part starts the next as well", 3, locks.size());
+        cbOf(2).ok("0x02");
         assertTrue(finished);
         assertTrue(lastLines.get(0), lastLines.get(0).contains(": locked"));
         assertEquals("Part 2 of 3 (7 MxUSD): failed: The node did not validate the complete transaction and signatures. Nothing was posted.", lastLines.get(1));
@@ -399,6 +503,7 @@ public class ParallelSellSweepTest {
      *  still starting is never offered to a waiting part on the next poll. */
     @Test public void aCoinHandedToAStartingPartIsNotOfferedAgain() throws Exception {
         coinReads.add(coins("10"));
+        splitRefused();        // the change path: part 1 takes the whole coin
         unconfirmed = "100";   // part 2 waits and polls while part 1 is still starting
         List<Runnable> pendingStarts = new ArrayList<>();
         List<List<String>> handed = new ArrayList<>();
@@ -478,7 +583,7 @@ public class ParallelSellSweepTest {
     @Test public void noTwoLocksOfARandomSweepShareACoin() throws Exception {
         Random r = new Random(1_12_2026L);
         for (int run = 0; run < 200; run++) {
-            locks.clear(); started.clear(); coinReads.clear(); coinReadCount = 0; rows.clear(); events.clear();
+            locks.clear(); started.clear(); coinReads.clear(); coinReadCount = 0; rows.clear(); events.clear(); splits.clear();
             SwapEngine.clearPinnedForTest();
             SwapEngine.ageStartMarkersForTest(SwapEngine.START_MARKER_TTL_MS + 1); SwapEngine.initiatorStarting();
             int n = 1 + r.nextInt(8);
@@ -491,6 +596,7 @@ public class ParallelSellSweepTest {
             sweep(sells);
             Set<String> seen = new HashSet<>();
             for (int k = 0; k < locks.size(); k++) for (String c : coinsOf(k)) assertTrue("run " + run + ": " + c + " in two locks", seen.add(c));
+            for (Object[] sp : splits) for (Object c : (List<?>) sp[0]) assertTrue("run " + run + ": " + c + " both split and locked", seen.add((String) c));
             for (int k = 0; k < locks.size(); k++) cbOf(k).ok("0x01");
         }
     }

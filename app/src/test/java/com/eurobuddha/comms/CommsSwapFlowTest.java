@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/comms/CommsSwapFlowTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/comms/CommsSwapFlowTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.comms;
 
 import static org.junit.Assert.*;
@@ -53,6 +53,36 @@ public class CommsSwapFlowTest {
                 new LocalEcCryptoProvider(ls, atomix1).open(blob));
         assertNotNull("the FIX: a 'usdtswap'-identity maker opens it → responds",
                 new LocalEcCryptoProvider(ls, fixed).open(blob));
+    }
+
+    @Test public void androidVerifiesTheDesktopMakersSealedGasAgreement() throws Exception {
+        JSONObject fixture;
+        try(java.io.InputStream stream=getClass().getResourceAsStream("/pool-firm-desktop.json")){
+            assertNotNull(stream);
+            fixture=new JSONObject(new String(stream.readAllBytes(),StandardCharsets.UTF_8));
+        }
+        JSONObject pending=fixture.getJSONObject("pending"), coin=fixture.getJSONObject("coin");
+        CryptoProvider receiver=new LocalEcCryptoProvider(ls,id("pool-taker-comms-fixture","minimaswap"));
+        assertEquals(pending.getString("from"),receiver.identity());
+        org.json.JSONArray coins=new org.json.JSONArray().put(coin);
+        String sig=com.eurobuddha.atomix.swap.PoolQuoteMail.firm(pending,coins,receiver,1700000001L);
+        assertNotNull(sig);
+        String legacy=com.eurobuddha.atomix.swap.PoolQuoteMail.confirmedFees(pending,sig,1700000001L);
+        assertTrue(legacy.contains("Maximum 0.0086 ETH"));
+        assertTrue(legacy.contains("0.00215 ETH"));
+        assertFalse(legacy.contains("Estimated"));
+        JSONObject review=new JSONObject().put("allowance","0").put("baseFee","1000000000");
+        pending.put("gasReview",review);
+        assertTrue(com.eurobuddha.atomix.swap.PoolQuoteMail.confirmedFees(pending,sig,1700000001L).contains("Estimated 0.002138 ETH"));
+        review.put("allowance","1");
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,()->
+                com.eurobuddha.atomix.swap.PoolQuoteMail.confirmedFees(pending,sig,1700000001L));
+        review.put("allowance","0");
+        pending.put("firmSignature",sig);
+        assertEquals(sig,com.eurobuddha.atomix.swap.PoolQuoteMail.firm(pending,new org.json.JSONArray(),receiver,1700000001L));
+        JSONObject terms=pending.getJSONObject("request").getJSONObject("terms");
+        terms.getJSONObject("message").put("maximumWei","8600000000000001");
+        assertNull(com.eurobuddha.atomix.swap.PoolQuoteMail.firm(pending,coins,receiver,1700000001L));
     }
 
     @Test public void takeHandshakeOpensOnTheMaker() throws Exception {

@@ -47,6 +47,14 @@ import java.util.Map;
  */
 @SuppressLint("ViewConstructor")
 public final class DoorsTab extends LinearLayout {
+    /** What a sweep does, word for word as AtomiX 0.2.73's sweep review dialog (it said "one at a time" and "if one can't
+     *  start we stop", the opposite of what the sweep does). */
+    static String sweepPolicy(boolean sell) {
+        return sell
+                ? "Every part is its own swap, best price first. Each part locks as soon as the one before it has posted its lock; none waits for another to settle. A part that can't start is skipped with the reason and the others go on; an unmatched part auto-refunds after the timelock."
+                : "Every part is its own swap, best price first. Each part tells its maker first and locks its USDT only once that notice is accepted; the next part starts as soon as that notice is posted, and none waits for another to settle. A part that can't start is skipped with the reason and the others go on; an unmatched part auto-refunds after the timelock.";
+    }
+
 
     private static final long REFRESH_MS = 60_000;
     private static final long PANEL_GRACE_MS = 30_000;   // AtomiX SWAP_PANEL_GRACE_MS: a finished swap stays this long
@@ -583,7 +591,7 @@ public final class DoorsTab extends LinearLayout {
         TextView wh = t(where, Design.TEXT(), 12f, Design.sans()); wh.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); wh.setTextIsSelectable(true); box.addView(wh);
         TextView note = t((s ? "This locks your " + c + " on Minima now (refund after 144 blocks if the maker never locks)."
                              : "This locks your USDT on Ethereum now (refund after 2 h if the maker never locks).")
-                + " Parts run one at a time. If one can't start we stop and you keep the rest; unmatched parts auto-refund after the timelock. Keep this node running.",
+                + " " + sweepPolicy(s) + " Keep this node running.",
                 Design.DIM2(), 11.5f, Design.sans());
         note.setPadding(0, Design.dp(act, 8), 0, Design.dp(act, 2)); box.addView(note);
         android.widget.ScrollView sv = new android.widget.ScrollView(act); sv.addView(box);

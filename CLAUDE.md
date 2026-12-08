@@ -37,10 +37,15 @@ Fill math, verifier rules, envelope shape, relay semantics and CSV column names 
   `scripts/vendor-atomix.sh` (one header line each). Never hand-edit them; re-vendor after an AtomiX release and run
   `scripts/vendor-atomix.sh --check` before every commit that touches `app/src`. Dexicon-owned exceptions:
   `comms/NodeApi.java` (adapter onto `dexicon.NodeApi`), `atomix/MainActivity.java` (only `SWEEP_ACTIVE`) and
-  `atomix/DoorBuySweep.java` (public face of the vendored package-private `BuySweep`, for `DoorHost`).
+  `atomix/DoorBuySweep.java` (public face of the vendored package-private `BuySweep`, for `DoorHost`), and since 0.3.97
+  `atomix/swap/{PoolBuyJob,SharedPoolJournal}.java` (only `unfinished()`, always empty: AtomiX's own pool trades, which
+  the vendored `Handover` names but Dexicon never runs).
 - AtomiX's host rules live in `DoorHost` (its MainActivity is not vendored): the take-time guard (fresh book <= 90 s +
-  chain-tip keep-alive check) before every part, the parallel pinned SELL sweep (`SwapEngine.sellSweep`), the BUY sweep
-  that stops when a maker could not be told, the 10-min order re-publish (signed `ka` 900 s) and the 30-min OTC one.
+  chain-tip keep-alive check) before every part, and since 0.3.97 (AtomiX 0.2.73) one gas check per sweep, the pinned
+  SELL sweep with its one split (`SwapEngine.sellSweep`), the BUY sweep with one USDT approval whose parts tell their
+  makers before their USDT locks, parts staggered on their node post only, SWEEP_ACTIVE for both directions (it holds
+  only the republishes and the coin keeper: `DoorHost.poll` settles on every pass through any sweep), the
+  10-min order re-publish (signed `ka` 900 s) and the 30-min OTC one.
 - **Ethereum RPC endpoint list: no fifth copy.** The list exists here ONLY inside the vendored `atomix/eth/EthRpc.java`
   / `EthNet.java`, byte-identical to apks/atomix (copy 1 of AtomiX's four-copy rule); `--check` fails on drift and on
   any other file containing the list. When AtomiX changes its list, re-vendor here (and in mds/dexicon `doors/`).

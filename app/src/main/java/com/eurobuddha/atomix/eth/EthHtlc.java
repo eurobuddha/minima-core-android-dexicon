@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/main/java/com/eurobuddha/atomix/eth/EthHtlc.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/main/java/com/eurobuddha/atomix/eth/EthHtlc.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.eth;
 
 import com.eurobuddha.atomix.SwapLog;
@@ -60,15 +60,21 @@ public final class EthHtlc {
 
     /** ERC20 approve(htlc, amount) so the vault can pull the tokens. */
     public String approve(String token, BigInteger amount) throws Exception {
+        return EthTx.send(rpc, creds, net.chainId, token, approveData(net.htlc,amount), null, GAS_APPROVE, authorized);
+    }
+    public static String approveData(String vault,BigInteger amount) {
         Function f = new Function("approve",
-                Arrays.asList(new Address(net.htlc), new Uint256(amount)),
+                Arrays.asList(new Address(vault), new Uint256(amount)),
                 Collections.emptyList());
-        return EthTx.send(rpc, creds, net.chainId, token, FunctionEncoder.encode(f), null, GAS_APPROVE, authorized);
+        return FunctionEncoder.encode(f);
     }
 
     public BigInteger allowance(String token) throws Exception {
+        return allowance(rpc,creds.getAddress(),token,net.htlc);
+    }
+    public static BigInteger allowance(EthRpc rpc,String owner,String token,String spender)throws Exception {
         Function f = new Function("allowance",
-                Arrays.asList(new Address(creds.getAddress()), new Address(net.htlc)),
+                Arrays.asList(new Address(owner), new Address(spender)),
                 Collections.singletonList(new TypeReference<Uint256>() {}));
         String ret = rpc.ethCall(token, FunctionEncoder.encode(f));
         return EthRpc.hexToBig(ret);
@@ -78,6 +84,11 @@ public final class EthHtlc {
     public String newContract(String senderMinima, String receiverEth, String hashlock,
                               BigInteger timelockUnix, String token, BigInteger amount,
                               BigInteger requestAmount, boolean otc) throws Exception {
+        return EthTx.sendOperation(rpc, creds, net.chainId, net.htlc, lockData(senderMinima,receiverEth,hashlock,timelockUnix,token,amount,requestAmount,otc),
+                null, GAS_LOCK, authorized,"lock:"+hashlock.toLowerCase(java.util.Locale.ROOT));
+    }
+    public static String lockData(String senderMinima,String receiverEth,String hashlock,BigInteger timelockUnix,String token,
+                                  BigInteger amount,BigInteger requestAmount,boolean otc) {
         Function f = new Function("newContract", Arrays.asList(
                 new Bytes32(b32(senderMinima)),
                 new Address(receiverEth),
@@ -88,7 +99,7 @@ public final class EthHtlc {
                 new Uint256(requestAmount),
                 new Bool(otc)),
                 Collections.singletonList(new TypeReference<Bytes32>() {}));
-        return EthTx.sendOperation(rpc, creds, net.chainId, net.htlc, FunctionEncoder.encode(f), null, GAS_LOCK, authorized,"lock:"+hashlock.toLowerCase(java.util.Locale.ROOT));
+        return FunctionEncoder.encode(f);
     }
 
     /** Fee-bump my still-unmined lock for {@code hashlock} (same bytes, today's price). Null if nothing to bump. */
@@ -109,10 +120,13 @@ public final class EthHtlc {
     }
 
     public String refund(String contractId) throws Exception {
+        return EthTx.sendOperation(rpc, creds, net.chainId, net.htlc, refundData(contractId), null, GAS_REFUND,()->true,"refund:"+contractId.toLowerCase(java.util.Locale.ROOT));
+    }
+    public static String refundData(String contractId) {
         Function f = new Function("refund",
                 Collections.singletonList(new Bytes32(b32(contractId))),
                 Collections.emptyList());
-        return EthTx.sendOperation(rpc, creds, net.chainId, net.htlc, FunctionEncoder.encode(f), null, GAS_REFUND,()->true,"refund:"+contractId.toLowerCase(java.util.Locale.ROOT));
+        return FunctionEncoder.encode(f);
     }
 
     /** contractId is deterministic: sha256(hashlock). Lets us locate a swap without scanning New events. */
@@ -152,6 +166,9 @@ public final class EthHtlc {
 
     /** As above, at {@code block} (hex block number or "latest"); a pinned block needs an endpoint. */
     public Contract getContractOn(String endpoint, String contractId, String block) throws Exception {
+        return readContract(rpc,net.htlc,endpoint,contractId,block);
+    }
+    public static Contract readContract(EthRpc rpc,String vault,String endpoint,String contractId,String block)throws Exception {
         Function f = new Function("getContract",
                 Collections.singletonList(new Bytes32(b32(contractId))),
                 Arrays.asList(
@@ -159,8 +176,8 @@ public final class EthHtlc {
                         new TypeReference<Address>() {}, new TypeReference<Uint256>() {}, new TypeReference<Uint256>() {},
                         new TypeReference<Bytes32>() {}, new TypeReference<Uint256>() {}, new TypeReference<Bool>() {},
                         new TypeReference<Bool>() {}, new TypeReference<Bytes32>() {}, new TypeReference<Bool>() {}));
-        String ret = endpoint == null ? rpc.ethCall(net.htlc, FunctionEncoder.encode(f))
-                : rpc.ethCallOn(endpoint, net.htlc, FunctionEncoder.encode(f), block);
+        String ret = endpoint == null ? rpc.ethCall(vault, FunctionEncoder.encode(f))
+                : rpc.ethCallOn(endpoint, vault, FunctionEncoder.encode(f), block);
         requireReturnWords(ret, 12);
         try {
             // Review MINOR: decode() itself is the likelier thrower on a malformed RPC body (unchecked

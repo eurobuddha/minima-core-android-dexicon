@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.57 app/src/test/java/com/eurobuddha/minimaapi/ethereum/EthereumTransactionsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/minimaapi/ethereum/EthereumTransactionsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.minimaapi.ethereum;
 
 import org.junit.Test;
@@ -35,9 +35,14 @@ public class EthereumTransactionsTest {
         }
         public JSONObject transaction(String hash)throws Exception {
             String raw=known.get(hash);if(raw==null)return null;SignedRawTransaction tx=(SignedRawTransaction)TransactionDecoder.decode(raw);
-            return new JSONObject().put("hash",hash).put("from",tx.getFrom()).put("to",tx.getTo()).put("nonce",hex(tx.getNonce()))
-                .put("value",hex(tx.getValue())).put("gas",hex(tx.getGasLimit())).put("gasPrice",hex(tx.getGasPrice()))
+            JSONObject fields=new JSONObject().put("hash",hash).put("from",tx.getFrom()).put("to",tx.getTo()).put("nonce",hex(tx.getNonce()))
+                .put("value",hex(tx.getValue())).put("gas",hex(tx.getGasLimit()))
                 .put("input",Numeric.prependHexPrefix(tx.getData())).put("chainId","0x1");
+            if(tx.getType().isEip1559()){
+                org.web3j.crypto.transaction.type.Transaction1559 fees=(org.web3j.crypto.transaction.type.Transaction1559)tx.getTransaction();
+                return fields.put("type","0x2").put("maxFeePerGas",hex(fees.getMaxFeePerGas())).put("maxPriorityFeePerGas",hex(fees.getMaxPriorityFeePerGas()));
+            }
+            return fields.put("gasPrice",hex(tx.getGasPrice()));
         }
         public JSONObject receipt(String hash){reads++;return receipts.get(hash);}
         void settle(String raw,boolean success)throws Exception {SignedRawTransaction tx=(SignedRawTransaction)TransactionDecoder.decode(raw);String hash=Hash.sha3(raw);
@@ -49,6 +54,28 @@ public class EthereumTransactionsTest {
     }
     static String send(EthereumTransactions e,Rpc rpc,String to,String op)throws Exception {return e.send(rpc,KEY,1,to,"0x",BigInteger.ONE,GAS,PRICE,op,()->{});}
     static BigInteger nonce(String raw){return TransactionDecoder.decode(raw).getNonce();}
+    @Test public void poolFeesReplayExactEthersVectorAndShareTheWalletNonce()throws Exception {
+        Memory db=new Memory(); EthereumTransactions journal=new EthereumTransactions(db);
+        Rpc rpc=new Rpc();String op="pool:0x"+"ab".repeat(32)+":open";
+        BigInteger cap=PRICE.multiply(BigInteger.valueOf(5));rpc.fail=true;
+        String hash=assertThrows(EthereumTransactions.Uncertain.class,()->journal.sendCapped(rpc,KEY,1,TO,"0x",BigInteger.ONE,GAS,cap,PRICE,op,()->{})).hash;
+        assertEquals("0x18fdcbe101ec129789e097b10d5d10417121038c0e162172a9b2028a54f9d9fc",hash);
+        EthereumTransactions reopened=new EthereumTransactions(db);rpc.fail=false;
+        assertThrows(IOException.class,()->reopened.sendCapped(rpc,KEY,1,TO,"0x",BigInteger.ONE,GAS,cap,PRICE.add(BigInteger.ONE),op,()->{}));
+        assertNull(reopened.reprice(rpc,KEY,1,op,cap.multiply(BigInteger.TWO),()->{}));
+        assertNull(reopened.cancel(rpc,KEY,1,op,cap.multiply(BigInteger.TWO),()->{}));
+        assertThrows(EthereumTransactions.Uncertain.class,()->send(reopened,rpc,OTHER,"wallet:other"));
+        assertEquals(1,rpc.sent.size());rpc.acceptThenFail=true;
+        assertEquals(hash,reopened.sendCapped(rpc,KEY,1,TO,"0x",BigInteger.ONE,GAS,cap,PRICE,op,()->{}));
+        assertEquals(rpc.sent.get(0),rpc.sent.get(1));
+        assertEquals(cap,reopened.fundingSnapshot(1,KEY.getAddress()).intents.get(0).price);
+        rpc.acceptThenFail=false;rpc.settle(rpc.sent.get(0),false);
+        assertThrows(IOException.class,()->reopened.sendCapped(rpc,KEY,1,TO,"0x",BigInteger.ONE,GAS,cap,PRICE,op,()->{}));
+        assertThrows(IOException.class,()->reopened.sendCapped(rpc,KEY,1,TO,"0x",BigInteger.ONE,GAS,cap,PRICE,op,()->{}));
+        assertEquals(2,rpc.sent.size());
+        send(reopened,rpc,OTHER,"wallet:other");
+        assertEquals(BigInteger.valueOf(5),nonce(rpc.sent.get(2)));
+    }
     @Test public void differentClientsShareAccountNonceAndRestartKeepsOwnership()throws Exception {
         Memory m=new Memory();EthereumTransactions e=new EthereumTransactions(m);Rpc a=new Rpc();
         send(e,a,TO,null);send(e,a,OTHER,null);assertEquals(BigInteger.valueOf(4),nonce(a.sent.get(0)));assertEquals(BigInteger.valueOf(5),nonce(a.sent.get(1)));
