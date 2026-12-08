@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/TradeLimitsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/TradeLimitsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -299,6 +299,8 @@ public class TradeLimitsTest {
         when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });
         EthWallet wallet = mock(EthWallet.class);
         when(wallet.address()).thenReturn("0x1111111111111111111111111111111111111111");
+        try { when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18)); }   // 0.2.73 S2b: a counter-leg admits its withdraw gas
+        catch (java.io.IOException stubbing) { throw new AssertionError(stubbing); }
         minima = mock(MinimaHtlc.class);
         when(minima.activeToken()).thenReturn(market.tokenId);
         db = mock(SwapDb.class);

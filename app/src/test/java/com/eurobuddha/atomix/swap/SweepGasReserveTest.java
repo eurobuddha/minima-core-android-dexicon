@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.73 app/src/test/java/com/eurobuddha/atomix/swap/SweepGasReserveTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/SweepGasReserveTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -127,5 +127,99 @@ public class SweepGasReserveTest {
             // 3 withdraws reserved: only the lock's 375000 gas is free -> 2 parts of 160000
             assertEquals(2, covered[0]);
         } finally { e2.shutdown(); }
+    }
+
+    // ---------------------------------------------------------------- seventh review
+
+    /** S2a: two responder locks race for gas that fits one (855,000 gas: three withdraws reserved plus one 375,000 lock).
+     *  Both read the balance before either has locked; the check and the grant are one step, so exactly one is admitted. */
+    @Test public void twoLocksRacingForGasThatFitsOneAdmitExactlyOne() throws Exception {
+        balance[0] = perGas.multiply(EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(3)).add(EthHtlc.GAS_LOCK));
+        java.util.concurrent.CyclicBarrier bothRead = new java.util.concurrent.CyclicBarrier(2);
+        when(wallet.ethBalanceWei(rpc)).thenAnswer(i -> { bothRead.await(10, java.util.concurrent.TimeUnit.SECONDS); return balance[0]; });
+        java.util.concurrent.atomic.AtomicInteger locks = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<Throwable> failures = java.util.Collections.synchronizedList(new ArrayList<>());
+        Thread[] racers = new Thread[2];
+        for (int k = 0; k < 2; k++) {
+            final String hash = "0x" + String.valueOf(k + 5).repeat(64);
+            racers[k] = new Thread(() -> {
+                // a MockedConstruction is per thread: each racer mocks its own EthHtlc
+                try (MockedConstruction<EthHtlc> h = mockConstruction(EthHtlc.class, (eth, context) -> {
+                    when(eth.allowance(anyString())).thenReturn(BigInteger.TEN.pow(18));
+                    when(eth.newContract(any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenAnswer(i -> { locks.incrementAndGet(); return "0x" + "77".repeat(32); });
+                })) {
+                    JSONObject coin = new JSONObject().put("amount", "2").put("state", new JSONObject().put("1", "3").put("6", ADDRESS));
+                    Method m = SwapEngine.class.getDeclaredMethod("lockEthCounterLeg", JSONObject.class, String.class, String.class,
+                            TradingContext.class, java.util.function.BooleanSupplier.class);
+                    m.setAccessible(true);
+                    m.invoke(engine, coin, hash, EthNet.MAINNET.tokens[0].address, TradingContext.MINIMA, (java.util.function.BooleanSupplier) () -> true);
+                } catch (Throwable t) { failures.add(t); }
+            });
+        }
+        for (Thread t : racers) t.start();
+        for (Thread t : racers) t.join(20_000);
+        assertTrue(failures.toString(), failures.isEmpty());
+        assertEquals("exactly one of two racing locks is admitted", 1, locks.get());
+    }
+
+    /** S2b: the MINIMA counter-leg responder (a taker's USDT lock asks for my MxUSD) takes on a later USDT withdraw. With
+     *  only the reserved gas left it is refused before any coin is picked; with one more withdraw's gas it is admitted, and
+     *  its withdraw is counted at once, before its row exists. */
+    @Test public void aMinimaCounterLegIsRefusedWhenOnlyReservedGasIsLeft() throws Exception {
+        TradingContext saved = TradingContext.active();
+        TradingContext.setActive(TradingContext.MXUSDT, null);
+        com.eurobuddha.atomix.Handover.load(mock(android.content.SharedPreferences.class));
+        com.eurobuddha.atomix.IdentityWatch.resetForTest();
+        Handler ui = mock(Handler.class);
+        when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });
+        when(wallet.address()).thenReturn(ADDRESS);
+        MinimaHtlc minima = mock(MinimaHtlc.class);
+        when(minima.activeToken()).thenReturn(TradingContext.MXUSDT.tokenId);
+        when(db.getEvents(anyString())).thenReturn(new ArrayList<>());
+        SwapEngine maker = new SwapEngine(mock(NodeApi.class), minima, db, wallet, ui, mock(SwapEngine.Notifier.class));
+        try {
+            maker.setNetwork(rpc, EthNet.MAINNET);
+            maker.setMyMinimaPk("0x" + "CD".repeat(32));
+            maker.setNoticeSink((to, h, st, why, m) -> { });
+            Order.Pair pair = new Order.Pair(true, 0, 0, 0);
+            pair.asks.add(new Order.Level(1.0, 100)); pair.bids.add(new Order.Level(1.0, 100)); Order.sanitize(pair);
+            Order mine = new Order(); mine.market = TradingContext.MXUSDT; mine.pairs.put("USDT", pair); maker.setMyOrder(mine);
+            BigInteger[] heldWhileLocking = {null};
+            doAnswer(i -> { heldWhileLocking[0] = maker.heldGasForTest();
+                ((java.util.function.Consumer<String>) i.getArgument(1)).accept(null); return null; }).when(minima).myFreeCoins(any(), any());
+
+            balance[0] = perGas.multiply(EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(3)));   // only the three reserved withdraws
+            answerBuy(maker);
+            verify(minima, never()).myFreeCoins(any(), any());
+            verify(db, never()).upsertSwap(any());
+
+            balance[0] = perGas.multiply(EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(4)));   // room for its own withdraw too
+            answerBuy(maker);
+            verify(minima).myFreeCoins(any(), any());
+            assertEquals("its withdraw joins the reserve as it is admitted", EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(4)), heldWhileLocking[0]);
+            assertEquals("a lock that went nowhere gives its grant back", EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(3)), maker.heldGasForTest());
+        } finally {
+            SwapEngine.ageStartMarkersForTest(SwapEngine.START_MARKER_TTL_MS + 1);
+            SwapEngine.initiatorStarting();
+            SwapEngine.HTLC13_TAKERS.clear();
+            maker.shutdown();
+            TradingContext.setActive(saved, null);
+        }
+    }
+
+    private void answerBuy(SwapEngine maker) throws Exception {
+        EthHtlc.Contract c = new EthHtlc.Contract();
+        c.contractId = EthHtlc.contractId(HASH); c.owner = "0x" + "11".repeat(20); c.receiver = ADDRESS;
+        c.tokenContract = EthNet.MAINNET.token("USDT").address; c.hashlock = HASH;
+        c.amount = BigInteger.valueOf(2_000_000); c.requestAmount = BigInteger.TEN.pow(18).multiply(BigInteger.valueOf(2));
+        c.timelock = System.currentTimeMillis() / 1000 + 7200;
+        SwapEngine.takerUnderstands13(HASH);
+        maker.addIncomingHashlock(HASH, "0xTAKERCOMMS");
+        EthHtlc eth = mock(EthHtlc.class);
+        when(eth.getContractOn(anyString(), anyString())).thenReturn(c);
+        Method m = SwapEngine.class.getDeclaredMethod("checkCanCollectEth", EthHtlc.class, EthHtlc.Contract.class, int.class);
+        m.setAccessible(true);
+        try { m.invoke(maker, eth, c, 100); }
+        catch (java.lang.reflect.InvocationTargetException androidLogStub) { if (!(androidLogStub.getCause() instanceof RuntimeException)) throw androidLogStub; }
     }
 }

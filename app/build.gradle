@@ -94,8 +94,11 @@ android {
         // withdraws; a maker's reason is cut only between words. AtomiX's pool
         // quote classes vendored with it (the vendored Order and tests read them); its pool trade journals are empty
         // shims (Dexicon never runs them).
-        versionCode 397
-        versionName "0.3.97"
+        // 0.3.98: AtomiX 0.2.74 vendored (bfa656a110179741c1d90054472d0e93809a2ec4; 0.3.97 and AtomiX 0.2.73 never released):
+        // Ethereum gas is admitted in one step under one lock for every path that takes on new gas, and the MINIMA
+        // counter-leg responder admits its later withdraw before it locks.
+        versionCode 398
+        versionName "0.3.98"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
