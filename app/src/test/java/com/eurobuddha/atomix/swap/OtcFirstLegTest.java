@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/OtcFirstLegTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/OtcFirstLegTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.database.sqlite.*;
@@ -42,7 +42,7 @@ public class OtcFirstLegTest {
             doAnswer(i->{((MinimaHtlc.SecretCb)i.getArgument(0)).ok(SECRET,HASH);return null;}).when(minima).generateSecret(any());
             doAnswer(i->{((MinimaHtlc.BlockCb)i.getArgument(0)).ok(100);return null;}).when(minima).currentBlock(any());
             doAnswer(i->{posted.add(i.getArgument(8));return null;}).when(minima).lock(anyString(),anyString(),anyString(),anyString(),anyString(),anyString(),anyInt(),anyString(),any());
-            engine=new SwapEngine(consent.node,minima,swaps,wallet,ui,mock(SwapEngine.Notifier.class));
+            engine=new SwapEngine(consent.node,minima,swaps,wallet,ui,mock(SwapEngine.Notifier.class)); engine.gasReadingForTest(java.math.BigInteger.TEN.pow(18));
             engine.setMyMinimaPk("0x1234");engine.setNetwork(rpc,EthNet.MAINNET);
             Field io=SwapEngine.class.getDeclaredField("io");io.setAccessible(true);((ExecutorService)io.get(engine)).shutdownNow();io.set(engine,worker);
             doAnswer(i->{queued.add(i.getArgument(0));return null;}).when(worker).execute(any());

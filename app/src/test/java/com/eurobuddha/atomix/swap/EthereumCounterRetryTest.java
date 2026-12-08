@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/EthereumCounterRetryTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/EthereumCounterRetryTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 import android.os.Handler;
 import com.eurobuddha.atomix.TradingContext;
@@ -20,7 +20,7 @@ public class EthereumCounterRetryTest {
     SwapEngine engine;SwapDb db;EthRpc rpc;EthWallet wallet;long now;
     @Before public void setup()throws Exception {
         now=System.currentTimeMillis()/1000;db=mock(SwapDb.class);rpc=mock(EthRpc.class);wallet=mock(EthWallet.class);
-        when(wallet.creds()).thenReturn(Credentials.create("01"));when(wallet.ethBalanceWei(rpc)).thenReturn(BigInteger.TEN.pow(18));
+        when(wallet.creds()).thenReturn(Credentials.create("01"));when(wallet.ethBalanceWei(rpc)).thenReturn(BigInteger.TEN.pow(18));when(wallet.address()).thenReturn(Credentials.create("01").getAddress());com.eurobuddha.atomix.eth.JournalFixture.install();   // an empty journal: nothing pending
         when(rpc.latestBlockTimestamp()).thenReturn(now);when(rpc.callStr(eq("eth_gasPrice"),any())).thenReturn("0x3b9aca00");when(rpc.baseFeePerGasOrZero()).thenReturn(BigInteger.ZERO);
         engine=new SwapEngine(mock(NodeApi.class),mock(MinimaHtlc.class),db,wallet,mock(Handler.class),mock(SwapEngine.Notifier.class));engine.setNetwork(rpc,EthNet.MAINNET);engine.setMyMinimaPk("0xaaaa");
     }

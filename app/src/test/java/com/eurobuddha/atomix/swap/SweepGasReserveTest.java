@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/SweepGasReserveTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/SweepGasReserveTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -42,6 +42,8 @@ public class SweepGasReserveTest {
         now = System.currentTimeMillis() / 1000;
         db = mock(SwapDb.class); rpc = mock(EthRpc.class); wallet = mock(EthWallet.class);
         when(wallet.creds()).thenReturn(Credentials.create("01"));
+        when(wallet.address()).thenReturn(ADDRESS);
+        com.eurobuddha.atomix.eth.JournalFixture.install();   // 0.2.75: admission reads the journal; an empty one, nothing pending
         when(wallet.ethBalanceWei(rpc)).thenAnswer(i -> balance[0]);
         when(rpc.latestBlockTimestamp()).thenReturn(now);
         when(rpc.callStr(eq("eth_gasPrice"), any())).thenReturn("0x3b9aca00");   // 1 gwei
@@ -207,14 +209,116 @@ public class SweepGasReserveTest {
         }
     }
 
-    private void answerBuy(SwapEngine maker) throws Exception {
+    // ---------------------------------------------------------------- eighth review
+
+    private SwapEngine inlineEngine() {
+        Handler ui = mock(Handler.class);
+        when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });
+        when(wallet.address()).thenReturn(ADDRESS);
+        SwapEngine e = new SwapEngine(mock(NodeApi.class), mock(MinimaHtlc.class), db, wallet, ui, mock(SwapEngine.Notifier.class));
+        e.setNetwork(rpc, EthNet.MAINNET);
+        return e;
+    }
+
+    private static int await(int[] covered) {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (covered[0] < 0 && System.currentTimeMillis() < deadline) Thread.yield();
+        return covered[0];
+    }
+
+    /** Finding 4: every sell sweep shared one grant key, so a second sweep admitted while the first's answer was pending
+     *  saw the first's grant as its own, passed on it and overwrote it. Each grant is now the admitting sweep's own: the
+     *  second is refused on the first's gas, the first's grant survives it, and each sweep takes over only its own. */
+    @Test public void aSecondSweepNeitherSpendsNorReplacesAPendingSweepsGrant() throws Exception {
+        rows.clear();
+        balance[0] = perGas.multiply(EthHtlc.GAS_LOCK.multiply(BigInteger.valueOf(2)));   // 750,000 gas: four withdraws' worth
+        SwapEngine replacement = inlineEngine(), old = inlineEngine();
+        try {
+            int[] first = {-1}, second = {-1};
+            BigInteger[] heldAfterSecond = {null};
+            replacement.sweepGas(4, false, (n, why) -> {
+                // the replacement's host has its answer but has not built its sweep yet; a late answer of the old engine
+                old.sweepGas(1, false, (n2, why2) -> second[0] = n2);
+                await(second);
+                heldAfterSecond[0] = replacement.heldGasForTest();
+                first[0] = n;   // last: the test reads the others once this is set
+            });
+            assertEquals(4, await(first));
+            assertEquals("the second sweep is refused: the first holds all the gas", 0, second[0]);
+            assertEquals("the first sweep's grant is untouched", EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(4)), heldAfterSecond[0]);
+            assertEquals("an answer that built no sweep gives its grant back", BigInteger.ZERO, replacement.heldGasForTest());
+        } finally { replacement.shutdown(); old.shutdown(); }
+    }
+
+    /** Finding 4: a sweep takes over only the grant of the answer it was built in; another sweep built later finds none. */
+    @Test public void aSweepTakesOverOnlyItsOwnGrant() throws Exception {
+        rows.clear();
+        balance[0] = perGas.multiply(EthHtlc.GAS_LOCK.multiply(BigInteger.valueOf(2)));
+        SwapEngine a = inlineEngine(), b = inlineEngine();
+        try {
+            int[] fromA = {-1};
+            SwapEngine.SellSweepHost quiet = new SwapEngine.SellSweepHost() {
+                @Override public void start(int part, SwapEngine.SellPart p, List<String> coins, String coinsTotal, SwapEngine.StartCb cb) { }
+                @Override public void report(List<String> lines, boolean finished) { }
+            };
+            a.sweepGas(2, false, (n, why) -> fromA[0] = n);   // its answer builds nothing
+            assertEquals(2, await(fromA));
+            int[] fromB = {-1};
+            BigInteger[] held = {null};
+            b.sweepGas(3, false, (n, why) -> {
+                // before b builds its sweep, a sweep of a's is built outside any answer: it must not take b's grant
+                Order maker = new Order();
+                a.sellSweep(java.util.Arrays.asList(new SwapEngine.SellPart(maker, "5", "USDT", "5"),
+                        new SwapEngine.SellPart(maker, "5", "USDT", "5"), new SwapEngine.SellPart(maker, "5", "USDT", "5")), quiet);
+                held[0] = b.heldGasForTest();
+                fromB[0] = n;   // last: the test reads held once this is set
+            });
+            assertEquals(3, await(fromB));
+            assertEquals("a's sweep counts its three parts beside b's grant of three", EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(6)), held[0]);
+        } finally { a.shutdown(); b.shutdown(); }
+    }
+
+    /** Finding 2: with no reading of the wallet (or only a stale one) a start was admitted with no grant. No reading is
+     *  now no start, and a sweep covers no part; a successful read admits again. */
+    @Test public void noFundingReadingAdmitsNoStartAndNoSweep() throws Exception {
+        rows.clear();
+        balance[0] = perGas.multiply(EthHtlc.GAS_LOCK.multiply(BigInteger.valueOf(4)));
+        when(wallet.ethBalanceWei(rpc)).thenThrow(new java.io.IOException("RPC down"));
+        SwapEngine e = inlineEngine();
+        try {
+            Method m = SwapEngine.class.getDeclaredMethod("startGasShortfallSeen", boolean.class, String.class, long.class);
+            m.setAccessible(true);
+            Object refused = m.invoke(e, false, "wd:test", SwapEngine.WITHDRAW_GRANT_MS);
+            assertNotNull("no reading, no start", refused);
+            assertTrue((String) refused, ((String) refused).contains("could not be read"));
+            assertEquals(BigInteger.ZERO, e.heldGasForTest());
+
+            String[] why = {null}; int[] covered = {-1};
+            e.sweepGas(2, false, (n, w) -> { why[0] = w; covered[0] = n; });
+            assertEquals("no reading, no sweep part", 0, await(covered));
+            assertTrue(String.valueOf(why[0]), why[0] != null && why[0].contains("could not be read"));
+            assertEquals(BigInteger.ZERO, e.heldGasForTest());
+
+            doReturn(balance[0]).when(wallet).ethBalanceWei(rpc);
+            covered[0] = -1;
+            e.sweepGas(2, false, (n, w) -> covered[0] = n);
+            assertEquals("a successful read admits again", 2, await(covered));
+            assertNull(m.invoke(e, false, "wd:test", SwapEngine.WITHDRAW_GRANT_MS));
+            assertEquals(EthHtlc.GAS_WITHDRAW, e.heldGasForTest());
+        } finally { e.shutdown(); }
+    }
+
+    private void answerBuy(SwapEngine maker) throws Exception { answerBuyOn(maker, HASH, ADDRESS); }
+
+    /** A taker's USDT lock of {@code hash} paying {@code receiver}, seen by {@code maker}'s MINIMA counter-leg responder. */
+    static void answerBuyOn(SwapEngine maker, String hash, String receiver) throws Exception {
         EthHtlc.Contract c = new EthHtlc.Contract();
-        c.contractId = EthHtlc.contractId(HASH); c.owner = "0x" + "11".repeat(20); c.receiver = ADDRESS;
-        c.tokenContract = EthNet.MAINNET.token("USDT").address; c.hashlock = HASH;
+        c.contractId = EthHtlc.contractId(hash); c.owner = "0x" + "11".repeat(20); c.receiver = receiver;
+        c.tokenContract = EthNet.MAINNET.token("USDT").address; c.hashlock = hash;
         c.amount = BigInteger.valueOf(2_000_000); c.requestAmount = BigInteger.TEN.pow(18).multiply(BigInteger.valueOf(2));
         c.timelock = System.currentTimeMillis() / 1000 + 7200;
-        SwapEngine.takerUnderstands13(HASH);
-        maker.addIncomingHashlock(HASH, "0xTAKERCOMMS");
+        SwapEngine.takerUnderstands13(hash);
+        maker.addIncomingHashlock(hash, "0xTAKERCOMMS");
         EthHtlc eth = mock(EthHtlc.class);
         when(eth.getContractOn(anyString(), anyString())).thenReturn(c);
         Method m = SwapEngine.class.getDeclaredMethod("checkCanCollectEth", EthHtlc.class, EthHtlc.Contract.class, int.class);

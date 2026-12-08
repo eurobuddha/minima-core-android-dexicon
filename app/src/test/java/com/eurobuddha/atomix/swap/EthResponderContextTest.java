@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/EthResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/EthResponderContextTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -32,7 +32,7 @@ public class EthResponderContextTest {
         Fixture(TradingContext market) throws Exception {
             this.market=market;TradingContext.setActive(market,null);order.market=market;
             when(minima.activeToken()).thenReturn(market.tokenId);when(wallet.address()).thenReturn(PEER);
-            when(wallet.creds()).thenReturn(Credentials.create("01"));when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18));
+            when(wallet.creds()).thenReturn(Credentials.create("01"));when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18));com.eurobuddha.atomix.eth.JournalFixture.install();   // 0.2.75: admission reads the journal; an empty one
             when(rpc.callStr(eq("eth_gasPrice"),any())).thenReturn("0x3b9aca00");when(rpc.baseFeePerGasOrZero()).thenReturn(BigInteger.ZERO);
             when(rpc.latestBlockTimestamp()).thenReturn(System.currentTimeMillis()/1000);
             when(ui.post(any())).thenAnswer(i->{((Runnable)i.getArgument(0)).run();return true;});

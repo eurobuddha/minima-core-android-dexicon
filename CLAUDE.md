@@ -45,7 +45,9 @@ Fill math, verifier rules, envelope shape, relay semantics and CSV column names 
   SELL sweep with its one split (`SwapEngine.sellSweep`), the BUY sweep with one USDT approval whose parts tell their
   makers before their USDT locks, parts staggered on their node post only, SWEEP_ACTIVE for both directions (it holds
   only the republishes and the coin keeper: `DoorHost.poll` settles on every pass through any sweep); since 0.3.98
-  (AtomiX 0.2.74) Ethereum gas is admitted in one step (`SwapEngine.admitGas`) for every new lock or withdraw liability, the
+  (AtomiX 0.2.74) Ethereum gas is admitted in one step (`SwapEngine.admitGas`) for every new lock or withdraw liability,
+  since 0.3.99 (AtomiX 0.2.75) beside every unmined send in the journal, and the automatic USDT forward goes through
+  `SwapEngine.sendAdmitted` (a refusal leaves it pending, no attempt used); the
   10-min order re-publish (signed `ka` 900 s) and the 30-min OTC one.
 - **Ethereum RPC endpoint list: no fifth copy.** The list exists here ONLY inside the vendored `atomix/eth/EthRpc.java`
   / `EthNet.java`, byte-identical to apks/atomix (copy 1 of AtomiX's four-copy rule); `--check` fails on drift and on

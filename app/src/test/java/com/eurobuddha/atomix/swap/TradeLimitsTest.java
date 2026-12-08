@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/TradeLimitsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/TradeLimitsTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -215,6 +215,7 @@ public class TradeLimitsTest {
         when(wallet.ready()).thenReturn(true);
         db = mock(SwapDb.class);
         engine = new SwapEngine(mock(NodeApi.class), minima, db, wallet, mock(Handler.class), mock(SwapEngine.Notifier.class));
+        engine.gasReadingForTest(java.math.BigInteger.TEN.pow(18));
         engine.setMyMinimaPk("0x" + "bb".repeat(32));
         engine.setMyPubkeys(Collections.singleton("0x" + "bb".repeat(32)));
         engine.setNetwork(mock(EthRpc.class), EthNet.MAINNET);
@@ -301,6 +302,7 @@ public class TradeLimitsTest {
         when(wallet.address()).thenReturn("0x1111111111111111111111111111111111111111");
         try { when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18)); }   // 0.2.73 S2b: a counter-leg admits its withdraw gas
         catch (java.io.IOException stubbing) { throw new AssertionError(stubbing); }
+        try { com.eurobuddha.atomix.eth.JournalFixture.install(); } catch (Exception e) { throw new AssertionError(e); }   // 0.2.75: an empty journal
         minima = mock(MinimaHtlc.class);
         when(minima.activeToken()).thenReturn(market.tokenId);
         db = mock(SwapDb.class);
@@ -308,6 +310,7 @@ public class TradeLimitsTest {
         doAnswer(i -> { if (SwapDb.EV_DECLINED.equals(i.getArgument(1))) declines.add(i.getArgument(4)); return null; })
                 .when(db).logEvent(anyString(), anyString(), anyString(), anyString(), anyString());
         engine = new SwapEngine(mock(NodeApi.class), minima, db, wallet, ui, mock(SwapEngine.Notifier.class));
+        engine.gasReadingForTest(java.math.BigInteger.TEN.pow(18));
         engine.setNetwork(mock(EthRpc.class), EthNet.MAINNET);
         engine.setMyMinimaPk(MY_PK);
         engine.setNoticeSink((to, h, st, why, m) -> notices.add(new String[]{to, h, st, why}));

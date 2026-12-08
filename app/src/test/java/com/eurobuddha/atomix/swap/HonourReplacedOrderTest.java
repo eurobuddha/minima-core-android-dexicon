@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/HonourReplacedOrderTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/HonourReplacedOrderTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.content.SharedPreferences;
@@ -59,6 +59,7 @@ public class HonourReplacedOrderTest {
         Maker() throws Exception {
             when(minima.activeToken()).thenReturn(TradingContext.MINIMA.tokenId); when(wallet.address()).thenReturn(PEER);
             when(wallet.creds()).thenReturn(Credentials.create("01")); when(wallet.ethBalanceWei(any())).thenReturn(BigInteger.TEN.pow(18));
+            com.eurobuddha.atomix.eth.JournalFixture.install();   // 0.2.75: admission reads the journal; an empty one, nothing pending
             when(rpc.callStr(eq("eth_gasPrice"), any())).thenReturn("0x3b9aca00"); when(rpc.baseFeePerGasOrZero()).thenReturn(BigInteger.ZERO);
             when(rpc.latestBlockTimestamp()).thenReturn(System.currentTimeMillis() / 1000);
             when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });

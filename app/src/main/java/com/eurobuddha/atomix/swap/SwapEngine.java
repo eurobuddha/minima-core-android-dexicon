@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/main/java/com/eurobuddha/atomix/swap/SwapEngine.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import android.os.Handler;
@@ -131,7 +131,8 @@ public final class SwapEngine {
     private final Map<String, Long> approvePending = Collections.synchronizedMap(new HashMap<>());
     private final Set<String> incoming = Collections.synchronizedSet(new HashSet<>());   // hashlocks announced by a buyer's handshake
     private final Set<String> declined = Collections.synchronizedSet(new HashSet<>());   // handshake buys we've already notified as declined
-    private final Set<String> lowEth   = Collections.synchronizedSet(new HashSet<>());   // swaps we've already told the user need more ETH for gas
+    private final java.util.Map<String, Long> lowEth = new java.util.concurrent.ConcurrentHashMap<>();   // hash -> when the owner was last told it needs more ETH for gas
+    static final long GAS_NOTICE_REPEAT_MS = 10 * 60_000L;
     // F1: last broadcast time (unix secs) of an ETH terminal action, keyed "wdEth:"/"refundE:"+hash. Gates
     // re-broadcast to ≥ ETH_RETRY_SECS apart. In-memory only: a restart re-drives terminal state from the
     // on-chain withdrawn/refunded flags anyway, so losing these timestamps just allows an immediate retry.
@@ -1265,7 +1266,6 @@ public final class SwapEngine {
                 if (market != com.eurobuddha.atomix.TradingContext.active()) { cb.err(OtcController.MARKET_ERROR); return; }
                 submitStart(notice != null, () -> {
                     final String gasKey = "eth:" + hash;
-                    final boolean[] spendTried = {false};   // from the approve on, the grant is held (it may be burning gas)
                     try {
                         if (market != com.eurobuddha.atomix.TradingContext.active()) { ui.post(() -> cb.err(OtcController.MARKET_ERROR)); return; }
                         final String noGas = ethShortForStart(gasKey);
@@ -1276,7 +1276,6 @@ public final class SwapEngine {
                         EthHtlc eth = new EthHtlc(rpc, creds, net);
                         BigInteger sellRaw = parseUnits(sellTokenAmount, token.decimals);
                         BigInteger reqRaw = parseUnits(reqMinima, 18);
-                        spendTried[0] = true;
                         ensureAllowanceBlocking(eth, token.address, sellRaw);
                         // F2: base the timelock on CHAIN time (what the vault enforces), not the device clock.
                         final long timelock = ethChainNow() + TIMELOCK_SECS;
@@ -1311,7 +1310,7 @@ public final class SwapEngine {
                         ui.post(() -> cb.ok(hash));
                     } catch (Exception e) {
                         ui.post(() -> cb.err(e.getMessage()));
-                    } finally { if (!spendTried[0]) releaseGas(gasKey); }
+                    } finally { releaseGas(gasKey); }   // 0.2.75: what was sent is in the journal, counted until it mines
                 }, () -> ui.post(() -> cb.err("Engine stopped — try again")));   // Review MINOR: don't drop cb on shutdown
             }
             @Override public void err(String m) { cb.err(m); }
@@ -1537,18 +1536,23 @@ public final class SwapEngine {
     // ---- AtomiX 0.2.73 (seventh review, S2a/S2b): gas admission. The check and the grant are one step under one lock, so
     // two admissions can never both pass on gas for one. Every path that takes on Ethereum gas admits here: a single sell
     // (its later withdraw), a buy or OTC start (its approve + lock), the Ethereum counter-leg responder (its lock), the
-    // MINIMA counter-leg responder (its later withdraw) and a sell sweep (its parts' withdraws). Settlement (withdraw,
-    // refund, re-price, cancel) never admits. ----
+    // MINIMA counter-leg responder (its later withdraw) and a sell sweep (its parts' withdraws); since 0.2.75 also a
+    // sweep's approval and the host's automatic forward ({@link #sendAdmitted}). Settlement (withdraw, refund, re-price,
+    // cancel) never admits. A send the owner makes by hand in the wallet is not admitted: the owner chose it. ----
     private static final Object GAS_ADMIT = new Object();
     /** Gas granted to admitted sends that {@link #reservedWithdrawGas} does not count yet: key -> {gas units, until ms}. */
     private static final java.util.Map<String, long[]> GAS_GRANTS = new java.util.HashMap<>();
-    /** An admitted Ethereum lock's gas stays granted this long: until it has mined and the balance shows what it burnt.
-     *  ponytail: a fixed hold, not the receipt; a lock unmined past it is no longer counted. */
+    /** 0.2.75 (eighth review, 1): a grant only bridges admission to the journal. Every send is saved in the journal
+     *  (EthereumTransactions) before it goes out and {@link #fundsWei} counts it there until it mines, across restarts;
+     *  each grant is released as soon as its send returns. This hold only ages out a grant whose thread never returned. */
     static final long LOCK_GAS_HOLD_MS = 15 * 60_000L;
     /** A withdraw's grant bridges until its swap row is written (the row then counts it); released on every known path,
      *  this only ages out a grant whose callback was lost. */
     static final long WITHDRAW_GRANT_MS = 10 * 60_000L;
-    static final String SELL_SWEEP_GRANT = "sweep:sell";
+    /** 0.2.75 (eighth review, 4): a sell sweep's grant, handed from {@link #sweepGas}'s answer to the {@link SellSweep} that
+     *  answer builds. UI thread only. Each admission has its own key, so no other sweep, and no late answer of an old
+     *  engine, can replace or remove it. */
+    private String sweepGrantInHand;
 
     /** Admit {@code gas} units for {@code key}: null when {@code haveWei} covers them at {@code perGasWei} beside
      *  {@link #heldGas} — and then they are granted, in the same step; otherwise the wei that would have been needed.
@@ -1575,6 +1579,40 @@ public final class SwapEngine {
     BigInteger heldGasForTest() { synchronized (GAS_ADMIT) { return heldGas(null); } }
     static void releaseGas(String key) { if (key != null) synchronized (GAS_ADMIT) { GAS_GRANTS.remove(key); } }
 
+    /** 0.2.75 (eighth review, 1): the ETH a new liability may count on — the balance less what every unmined send in the
+     *  durable journal can still take (its gas at its fee ceiling, plus its value). The mined nonce is read before the
+     *  balance, so a send that mines between the two reads is counted twice, never missed. Throws when the journal or
+     *  the chain cannot be read: no new liability is admitted then. null when the wallet gave no balance.
+     *  ponytail: the two reads may reach different endpoints of the fallback chain; pin both to one block (as
+     *  {@link EthWallet#erc20AvailableRaw} does) if a lagging endpoint ever shows. */
+    private BigInteger fundsWei() throws Exception {
+        final String owner = wallet.address();
+        final java.util.List<com.eurobuddha.minimaapi.ethereum.EthereumTransactions.PendingIntent> intents =
+                com.eurobuddha.minimaapi.ethereum.EthereumTransactions.shared().fundingSnapshot(net.chainId, owner).intents;
+        BigInteger pending = BigInteger.ZERO;
+        if (!intents.isEmpty()) {
+            final BigInteger mined = EthRpc.transactionCount(rpc.call("eth_getTransactionCount", new JSONArray().put(owner).put("latest")));
+            for (com.eurobuddha.minimaapi.ethereum.EthereumTransactions.PendingIntent i : intents)
+                if (i.nonce.compareTo(mined) >= 0) pending = pending.add(i.gas.multiply(i.price)).add(i.value);
+        }
+        final BigInteger balance = wallet.ethBalanceWei(rpc);
+        return balance == null ? null : balance.subtract(pending);
+    }
+
+    /** An Ethereum send refused at admission: nothing was sent. */
+    public static final class GasRefused extends java.io.IOException { public GasRefused(String m) { super(m); } }
+
+    /** 0.2.75 (eighth review, 3): a send that is not a swap step (Dexicon's automatic USDT forward, a sweep's approval)
+     *  admitted like every new liability: {@code gas} beside the withdraws still to come and every other grant, granted
+     *  under {@code key} until {@code send} returns; from then the journal counts it until it mines. Refused (or with an
+     *  unreadable wallet or journal) it throws {@link GasRefused} and {@code send} never runs. Blocking: never the UI thread. */
+    public String sendAdmitted(String key, BigInteger gas, java.util.concurrent.Callable<String> send) throws Exception {
+        if (!ethGasAffordable(key, gas, key, LOCK_GAS_HOLD_MS))
+            throw new GasRefused("Not sent: its gas would come from ETH promised to swaps still settling, or the Ethereum"
+                    + " wallet could not be read. It is tried again later.");
+        try { return send.call(); } finally { releaseGas(key); }
+    }
+
     /** null when {@code haveWei} covers {@code needWei}; otherwise what the taker is told INSTEAD of starting. Said
      *  before anything is locked (owner, 30 Nov 2026: new users with an empty Ethereum wallet still started swaps
      *  that could only stall); the same full-address wording as the notification, RULE 1. */
@@ -1590,14 +1628,20 @@ public final class SwapEngine {
     static final long START_GAS_MAX_AGE_MS = 10 * 60_000L;
 
     /** Blocking (io thread only): read the wallet and the gas price for the pre-start check. A failed read leaves the
-     *  last reading in place; it ages out, and an unreadable wallet never blocks a start. */
+     *  last reading in place; it ages out, and then no new start or sweep is admitted
+     *  until a read succeeds (0.2.75). Settlement never reads it. */
     private void readStartGas() {
         try {
             BigInteger rawGp = EthRpc.hexToBig(rpc.callStr("eth_gasPrice", new JSONArray()));
             if (rawGp.signum() <= 0) rawGp = BigInteger.valueOf(1_000_000_000L);   // mirror EthTx.FALLBACK_GAS_PRICE
             BigInteger perGas = EthSend.gasReserveWei(rawGp, rpc.baseFeePerGasOrZero(), BigInteger.ONE);
-            startGasSeen = new BigInteger[]{ wallet.ethBalanceWei(rpc), perGas, BigInteger.valueOf(System.currentTimeMillis()) };
+            final BigInteger balance = fundsWei();
+            if (balance != null) startGasSeen = new BigInteger[]{ balance, perGas, BigInteger.valueOf(System.currentTimeMillis()) };
         } catch (Exception e) { /* keep the last reading */ }
+    }
+    /** Tests: a wallet reading of {@code balanceWei} at 1 wei per gas, taken now. */
+    public void gasReadingForTest(BigInteger balanceWei) {
+        startGasSeen = new BigInteger[]{ balanceWei, BigInteger.ONE, BigInteger.valueOf(System.currentTimeMillis()) };
     }
 
     /** null = start. From the last reading, when there is one and it is fresh; the per-step {@link #ethGasAffordable}
@@ -1606,13 +1650,24 @@ public final class SwapEngine {
      *  same step, held {@code holdMs}). Null only for a part a sweep admitted, whose gas {@link #sweepGas} already granted. */
     private String startGasShortfallSeen(boolean takerLocksOnEthereum, String grantKey, long holdMs) {
         final BigInteger[] g = startGasSeen;
-        if (g == null || g[0] == null || System.currentTimeMillis() - g[2].longValue() > START_GAS_MAX_AGE_MS) return null;
+        if (!gasSeenFresh(g)) {   // 0.2.75 (eighth review, 2): no reading, no admission; every poll re-reads, so a retry passes
+            if (grantKey == null) return null;   // a sweep part: its sweep was admitted on a reading
+            SwapLog.w("start refused: " + NO_GAS_READING);
+            return NO_GAS_READING;
+        }
         BigInteger gas = startGasLimit(takerLocksOnEthereum);
         BigInteger needWei = grantKey == null ? g[1].multiply(gas) : admitGas(grantKey, g[0], g[1], gas, holdMs);
         String m = needWei == null ? null : startGasShortfall(g[0], needWei, wallet.address());
         if (m != null) SwapLog.w("start refused: " + m);
         return m;
     }
+
+    static boolean gasSeenFresh(BigInteger[] g) {
+        return g != null && g[0] != null && System.currentTimeMillis() - g[2].longValue() <= START_GAS_MAX_AGE_MS;
+    }
+    private static final String GAS_UNREAD = "the Ethereum wallet's ETH could not be read just now, so its gas could not be"
+            + " checked. Try again in a minute.";
+    static final String NO_GAS_READING = "Not started, nothing was locked: " + GAS_UNREAD;
 
     /** Blocking (io thread only): a fresh read, then the check. */
     private String ethShortForStart(String grantKey) { readStartGas(); return startGasShortfallSeen(true, grantKey, LOCK_GAS_HOLD_MS); }
@@ -1646,7 +1701,11 @@ public final class SwapEngine {
         if (token == null) { answer.accept("Unknown token " + tokenSymbol); return; }
         submitStart(true, () -> {
             try {
-                ensureAllowanceBlocking(new EthHtlc(rpc, wallet.creds(), net), token.address, parseUnits(totalUsdt, token.decimals));
+                final EthHtlc eth = new EthHtlc(rpc, wallet.creds(), net);
+                final BigInteger need = parseUnits(totalUsdt, token.decimals), cur = eth.allowance(token.address);
+                if (cur.compareTo(need) < 0)   // 0.2.75: the approve (a zeroing one first, if one is needed) is admitted
+                    sendAdmitted("approve:" + java.util.UUID.randomUUID(), EthHtlc.GAS_APPROVE.multiply(BigInteger.valueOf(cur.signum() > 0 ? 2 : 1)),
+                            () -> { ensureAllowanceBlocking(eth, token.address, need); return null; });
                 ui.post(() -> answer.accept(null));
             } catch (Exception e) {
                 final String why = "not sent, nothing was locked: the USDT approval did not complete (" + e.getMessage() + ")";
@@ -1659,27 +1718,34 @@ public final class SwapEngine {
     /** The one gas check of a sweep (0.2.73): 0.2.72's per-start check runs on the same balance for every part, so N
      *  parts started together would each pass on gas for one. One fresh wallet read (on {@link #starts}), then
      *  {@code answer(covered, whyNot)} on the UI thread — {@code covered} parts (best price first) may start; {@code whyNot}
-     *  (null when all are covered) is what each of the others says. An unreadable wallet covers every part; each part's own
-     *  0.2.72 check still guards it. ponytail: a snapshot, no reservation — a liability of this wallet created between this
-     *  read and a part's start is not counted, exactly as 0.2.72's per-start check does not count it. */
+     *  (null when all are covered) is what each of the others says. An unreadable wallet covers no part (0.2.75), and an
+     *  engine stopped while it read admits nothing. A sell sweep's parts are granted here, under a key of their own that
+     *  only the {@link SellSweep} built inside {@code answer} takes over; not taken over, it is released when
+     *  {@code answer} returns. */
     public void sweepGas(int parts, boolean buy, java.util.function.BiConsumer<Integer, String> answer) {
         submitStart(true, () -> {   // on the start threads: a sweep never holds the io threads settlement polls on
             readStartGas();
             final BigInteger[] g = startGasSeen;
-            if (g == null || g[0] == null || System.currentTimeMillis() - g[2].longValue() > START_GAS_MAX_AGE_MS) { ui.post(() -> answer.accept(parts, null)); return; }
+            if (!gasSeenFresh(g)) { ui.post(() -> answer.accept(0, "not sent, nothing was locked: " + GAS_UNREAD)); return; }
+            final String grant = buy ? null : "sweep:sell:" + java.util.UUID.randomUUID();
             final BigInteger free;
             final int covered;
             synchronized (GAS_ADMIT) {   // S2a: the parts a sell sweep is admitted for are granted in the same step
-                free = g[0].subtract(g[1].multiply(heldGas(SELL_SWEEP_GRANT)));
+                if (starts.isShutdown()) { ui.post(() -> answer.accept(0, "not sent: the engine stopped — try again")); return; }
+                free = g[0].subtract(g[1].multiply(heldGas(null)));
                 covered = partsGasCovers(free, g[1], parts, buy);
                 // a buy sweep's parts each admit their own approve + lock at their start; a sell part's withdraw is granted
                 // here and handed to the SellSweep the host builds from this answer
-                if (!buy && covered > 0) GAS_GRANTS.put(SELL_SWEEP_GRANT, new long[]{
+                if (grant != null && covered > 0) GAS_GRANTS.put(grant, new long[]{
                         EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(covered)).longValueExact(), System.currentTimeMillis() + WITHDRAW_GRANT_MS });
             }
             final String why = covered >= parts ? null : sweepGasMessage(covered, parts, free, g[1], buy, wallet.address());
             if (why != null) SwapLog.w("sweep gas: " + why);
-            ui.post(() -> answer.accept(covered, why));
+            ui.post(() -> {
+                sweepGrantInHand = grant;
+                try { answer.accept(covered, why); }
+                finally { sweepGrantInHand = null; releaseGas(grant); }   // taken over by its sweep, or never used
+            });
         }, () -> ui.post(() -> answer.accept(0, "not sent: the engine stopped — try again")));
     }
 
@@ -1928,7 +1994,8 @@ public final class SwapEngine {
             hardLeft = capPolls + (int) (SPLIT_MINE_MAX_MS / SENDABLE_POLL_MS);
             openParts = parts.size();
             synchronized (GAS_ADMIT) {   // takes over sweepGas's grant: its parts are counted from here, never in between
-                GAS_GRANTS.remove(SELL_SWEEP_GRANT);
+                if (sweepGrantInHand != null) GAS_GRANTS.remove(sweepGrantInHand);   // its own grant only, never another's
+                sweepGrantInHand = null;
                 OPEN_SELL_SWEEPS.put(this, System.currentTimeMillis() + sellSweepWaitCapMs(parts.size()) + SPLIT_MINE_MAX_MS);
             }
         }
@@ -3010,7 +3077,7 @@ public final class SwapEngine {
         } catch (Exception e) {
             // 0.2.57: settle the row first; only then may another attempt start (the marker is released whatever happens)
             try { counterLegFailed(hash, e, wroteNewRow); } finally { inflight.remove("cpEth:" + hash); }
-        }
+        } finally { releaseGas("eth:" + hash); }   // 0.2.75: an approve or lock that went out is in the journal until it mines
     }
 
     /** 0.2.56 (port of atomix-mds 0.1.83 counterLegFailed; live 30 Nov 2026: a counter-leg failed, its row stayed LOCKED
@@ -3554,13 +3621,18 @@ public final class SwapEngine {
             BigInteger rawGp = EthRpc.hexToBig(rpc.callStr("eth_gasPrice", new JSONArray()));
             if (rawGp.signum() <= 0) rawGp = BigInteger.valueOf(1_000_000_000L);   // mirror EthTx.FALLBACK_GAS_PRICE
             BigInteger need = EthSend.gasReserveWei(rawGp, rpc.baseFeePerGasOrZero(), gasLimit);
-            BigInteger have = wallet.ethBalanceWei(rpc);
+            BigInteger have = grantKey == null ? wallet.ethBalanceWei(rpc) : fundsWei();
             if (grantKey != null) {
                 BigInteger refusedAt = admitGas(grantKey, have, EthSend.gasReserveWei(rawGp, rpc.baseFeePerGasOrZero(), BigInteger.ONE), gasLimit, holdMs);
                 if (refusedAt != null) need = refusedAt;
             }
             if (have.compareTo(need) >= 0) { lowEth.remove(hash); return true; }
-            if (lowEth.add(hash)) {   // once per hash, until the wallet clears the bar again
+            // 0.2.75: a withdraw or refund that cannot go out says so again every GAS_NOTICE_REPEAT_MS until it can; a new
+            // liability that waits says it once, until the wallet clears the bar again
+            final long nowMs = System.currentTimeMillis();
+            final Long told = lowEth.get(hash);
+            if (told == null || (grantKey == null && nowMs - told >= GAS_NOTICE_REPEAT_MS)) {
+                lowEth.put(hash, nowMs);
                 String shortEth = new BigDecimal(need.subtract(have)).movePointLeft(18)
                         .stripTrailingZeros().toPlainString();
                 final String gasAddr = wallet.address();

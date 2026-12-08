@@ -97,8 +97,12 @@ android {
         // 0.3.98: AtomiX 0.2.74 vendored (bfa656a110179741c1d90054472d0e93809a2ec4; 0.3.97 and AtomiX 0.2.73 never released):
         // Ethereum gas is admitted in one step under one lock for every path that takes on new gas, and the MINIMA
         // counter-leg responder admits its later withdraw before it locks.
-        versionCode 398
-        versionName "0.3.98"
+        // 0.3.99: AtomiX 0.2.75 vendored (the eighth review): a buy's maker keeps its withdraw gas until the withdraw mines
+        // (unmined sends counted from the journal, restarts included), each sell sweep owns its grant, no funding reading
+        // means no start, a withdraw or refund short of ETH is announced again every 10 minutes; DoorHost's automatic USDT
+        // forward is admitted through SwapEngine.sendAdmitted (refused, it stays pending and uses no attempt).
+        versionCode 399
+        versionName "0.3.99"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/atomix 0.2.74 app/src/test/java/com/eurobuddha/atomix/swap/NeverLockedSellTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/atomix 0.2.75 app/src/test/java/com/eurobuddha/atomix/swap/NeverLockedSellTest.java by scripts/vendor-atomix.sh — do not edit here; re-vendor.
 package com.eurobuddha.atomix.swap;
 
 import static org.junit.Assert.*;
@@ -59,6 +59,7 @@ public class NeverLockedSellTest {
         when(ui.post(any())).thenAnswer(i -> { ((Runnable) i.getArgument(0)).run(); return true; });
         when(ui.postDelayed(any(), anyLong())).thenAnswer(i -> { delays.add(i.getArgument(1)); ((Runnable) i.getArgument(0)).run(); return true; });
         engine = new SwapEngine(mock(NodeApi.class), minima, db, wallet, ui, mock(SwapEngine.Notifier.class));
+        engine.gasReadingForTest(java.math.BigInteger.TEN.pow(18));
         engine.setMyMinimaPk(MY_PK);
         engine.setMyPubkeys(Collections.singleton(MY_PK));
         engine.setNetwork(mock(EthRpc.class), EthNet.MAINNET);

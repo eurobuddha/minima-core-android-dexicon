@@ -1584,10 +1584,15 @@ public final class DoorHost {
                 try {
                     BigInteger raw = EthSend.parseUnits(amount, usdt.decimals);
                     // operation key "doorfwd:<hash>": a retry after a lost broadcast reply returns the SAME transaction
-                    // from the durable nonce journal instead of sending a second transfer.
-                    String tx = EthTx.sendOperation(rpc, wallet.creds(), net.chainId, usdt.address, EthSend.buildTransferData(to, raw),
-                            BigInteger.ZERO, EthSend.GAS_ERC20, () -> true, "doorfwd:" + hash);
+                    // from the durable nonce journal instead of sending a second transfer. 0.3.99 (AtomiX 0.2.75): admitted
+                    // like every new Ethereum send, so it never spends the gas a swap still settling needs for its withdraw.
+                    String tx = engine.sendAdmitted("doorfwd:" + hash, EthSend.GAS_ERC20, () -> EthTx.sendOperation(rpc, wallet.creds(),
+                            net.chainId, usdt.address, EthSend.buildTransferData(to, raw), BigInteger.ZERO, EthSend.GAS_ERC20, () -> true, "doorfwd:" + hash));
                     h.post(() -> done.run(null, tx, false));
+                } catch (SwapEngine.GasRefused waits) {
+                    // nothing was sent and no attempt is used up: it stays pending and is tried again on the next pass
+                    final String why = waits.getMessage();
+                    h.post(() -> { try { f.put("err", why); } catch (Exception ignored) {} DoorForwards.save(prefs, f); changed(); forwardNext(due, i + 1); });
                 } catch (Exception e) { String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); h.post(() -> done.run(m, null, false)); }
             });
         }
