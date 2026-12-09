@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/PoolTxn.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/main/java/com/eurobuddha/pandapools/PoolTxn.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONArray;
@@ -134,7 +134,14 @@ public class PoolTxn {
                 cmds.add("txnbasics id:" + txid);
                 TxPost.checkThenPost(node, txid, cmds, new TxPost.Done() {
                     @Override public void ok(String txpowid) { cb.onPosted(txpowid); }
-                    @Override public void fail(String message) { release(funds); cb.onFailed(message); }
+                    @Override public void fail(String message) {
+                        // 0.10.30: the phone refused before signing (txndelete has run, nothing signed or posted):
+                        // send the same amount again through one pool fewer, the funding still reserved.
+                        if (refusedForSize(message) && fewerPools(route, minimaToToken)) {
+                            buildRouted(route, minimaToToken, tok, funds, sum, cb); return;
+                        }
+                        release(funds); cb.onFailed(refusedForSize(message) ? TOO_LARGE : message);
+                    }
                 });
             }
             @Override public void onError(String m) {
@@ -202,6 +209,37 @@ public class PoolTxn {
     }
 
     // ---- helpers -----------------------------------------------------------
+
+    /** The phone's own refusal BEFORE signing (VirtualWallet.signInputs: "Transaction too large for the node link
+     *  (~N chars)… Nothing was signed."), as CmdChain passes it on after running txndelete. Not the post-time size gate
+     *  (no "~", "Nothing was posted"): that one comes after a signature. */
+    static boolean refusedForSize(String message) {
+        return message != null && message.contains("Transaction too large for the node link (~")
+                && message.trim().endsWith("Nothing was signed.");
+    }
+
+    /** The most a size re-route may cost against the confirmed quote: the pools' own fee. Beyond it the user would be
+     *  trading at a price they never saw, so the swap stops instead (review 9 Dec 2026). */
+    static final BigDecimal REROUTE_TOLERANCE = new BigDecimal("0.005");
+
+    /** Re-route {@code route} through one pool fewer, in place: the SAME amount paid, and no more than
+     *  {@link #REROUTE_TOLERANCE} less received. False (route untouched) at one pool or past either bound. */
+    static boolean fewerPools(PoolRouter.Route route, boolean minimaToToken) {
+        int n = route.allocs.size();
+        if (n <= 1) return false;
+        List<Pool> legs = new ArrayList<>();
+        for (PoolRouter.Alloc a : route.allocs) legs.add(a.pool);
+        PoolRouter.Route fewer = PoolRouter.route(legs, minimaToToken, route.totalIn, n - 1);
+        if (!fewer.ok || fewer.allocs.size() >= n || fewer.totalIn.compareTo(route.totalIn) != 0) return false;
+        BigDecimal confirmed = route.quotedOut != null ? route.quotedOut : route.totalOut;
+        if (fewer.totalOut.compareTo(confirmed.multiply(BigDecimal.ONE.subtract(REROUTE_TOLERANCE))) < 0) return false;
+        route.adopt(fewer);
+        return true;
+    }
+
+    /** What the user reads when the phone still cannot sign the swap for size: the cause and the two ways out. */
+    static final String TOO_LARGE = "This swap is too large to sign on this phone: the link to your node takes 40,000 characters. "
+            + "Swap a smaller amount, or combine your coins in Wallet so it pays from fewer. Nothing was signed.";
 
     /** Plain-decimal string the node accepts (never scientific notation). */
     private static String amt(BigDecimal b) { return b.stripTrailingZeros().toPlainString(); }

@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/SwapView.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/main/java/com/eurobuddha/pandapools/SwapView.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import android.app.AlertDialog;
@@ -258,7 +258,7 @@ public class SwapView extends BaseView {
             swapBtn.setEnabled(false); Ui.primaryButton(swapBtn);
             return;
         }
-        PoolRouter.Route r = PoolRouter.route(pairPools, minimaToToken, in);
+        PoolRouter.Route r = PoolRouter.route(pairPools, minimaToToken, in, PoolRouter.maxPools(phoneSigns()));
         if (!r.ok) {
             out.setText("—");
             addRow("This trade is too large for the pools' depth.", Design.amber());
@@ -270,7 +270,7 @@ public class SwapView extends BaseView {
         addRow2("Price impact", impact(r) + " %");
         if (r.poolsAvailable > 1)
             addRow2("Routed across", r.poolsUsed + " of " + r.poolsAvailable + " pools"
-                    + (r.capped ? " (top " + PoolRouter.MAX_POOLS + ")" : ""));
+                    + (r.capped ? " (top " + r.maxPools + ")" : ""));
         addRow2("Pool fee (0.50%)", "kept by LPs");
         addRow2("You receive", trim(r.totalOut) + " " + (minimaToToken ? pairLabel : "MINIMA"));
 
@@ -278,6 +278,9 @@ public class SwapView extends BaseView {
         swapBtn.setText(posting ? "SWAPPING…" : "SWAP");
         Ui.primaryButton(swapBtn);
     }
+
+    /** The Trading Account signs on this phone: its routes carry only the pools the node link takes (0.10.30). */
+    private boolean phoneSigns() { return act.node() != null && act.node().phoneSigns(); }
 
     private String impact(PoolRouter.Route r) {
         if (r.spotBefore == null || r.spotBefore.signum() == 0) return "0.00";
@@ -294,12 +297,15 @@ public class SwapView extends BaseView {
         final List<Pool> pin = new ArrayList<>(pairPools);   // pin the pools + direction being confirmed
         BigDecimal in = parse(amount.getText().toString());
         if (in == null || in.signum() <= 0) { toast("Enter an amount first."); return; }
-        final PoolRouter.Route r = PoolRouter.route(pin, dir, in);
+        final PoolRouter.Route r = PoolRouter.route(pin, dir, in, PoolRouter.maxPools(phoneSigns()));
         if (!r.ok) { toast("That trade is too large for these pools."); return; }
 
         String pay  = trim(r.totalIn) + " " + (dir ? "MINIMA" : pairLabel);
         String recv = trim(r.totalOut) + " " + (dir ? pairLabel : "MINIMA");
         String routed = r.poolsUsed > 1 ? "\nRouted across " + r.poolsUsed + " pools in one transaction." : "";
+        // a size re-route (PoolTxn.fewerPools) may receive up to REROUTE_TOLERANCE less: say so before Swap is tapped
+        if (r.poolsUsed > 1 && phoneSigns()) routed += "\nIf it is too large to sign on this phone it goes through fewer pools, "
+                + "receiving at least " + trim(r.totalOut.multiply(java.math.BigDecimal.ONE.subtract(PoolTxn.REROUTE_TOLERANCE))) + ".";
         new AlertDialog.Builder(act)
                 .setTitle("Confirm swap")
                 .setMessage("Pay  " + pay + "\nReceive  " + recv + "\n\nPrice impact " + impact(r) + "%." + routed
@@ -315,10 +321,11 @@ public class SwapView extends BaseView {
         swapBtn.setEnabled(false); swapBtn.setText("SWAPPING…"); Ui.primaryButton(swapBtn);
         setStatus("Building + posting your swap…", Design.dim());
         final String fromT = dir ? "MINIMA" : pairLabel, toT = dir ? pairLabel : "MINIMA";
-        final String summary = "−" + trim8(r.totalIn) + " " + fromT + "  ·  +" + trim8(r.totalOut) + " " + toT;
+        // read after the result: PoolTxn may have re-routed r through fewer pools for the phone's size limit
+        final java.util.function.Supplier<String> summary = () -> "−" + trim8(r.totalIn) + " " + fromT + "  ·  +" + trim8(r.totalOut) + " " + toT;
         txn.swap(r, dir, new PoolTxn.Result() {
             @Override public void onPosted(String txpowid) {
-                ActivityLog.record(act, ActivityLog.SWAP, summary, txpowid, act.chainBlock());
+                ActivityLog.record(act, ActivityLog.SWAP, summary.get(), txpowid, act.chainBlock());
                 act.runOnUiThread(() -> {
                     posting = false;
                     amount.setText("");
@@ -328,7 +335,7 @@ public class SwapView extends BaseView {
                 });
             }
             @Override public void onFailed(String message) {
-                ActivityLog.recordFailed(act, ActivityLog.SWAP, summary, message);
+                ActivityLog.recordFailed(act, ActivityLog.SWAP, summary.get(), message);
                 act.runOnUiThread(() -> {
                     posting = false;
                     setStatus("Swap: " + message, NodeApi.ERR_WRITE_UNCERTAIN.equals(message) ? Design.amber() : Design.red());

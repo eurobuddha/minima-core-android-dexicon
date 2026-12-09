@@ -17,7 +17,9 @@ import org.minima.system.brains.TxPoWGenerator;
 import org.minima.system.commands.Command;
 import org.minima.system.commands.CommandRunner;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -1078,9 +1080,9 @@ public final class VirtualWallet {
             // engines sign key by key (txnsign publickey:), and a post refused for size after the first key signed burnt a leaf
             Set<Integer> unsigned = new HashSet<>(needed);
             for (Coin c : t.getAllInputs()) { int k = indexOfAddress(c.getAddress().to0xString()); if (k >= 0 && !w.isSignedBy(keys.publicKey(k))) unsigned.add(k); }
-            int estimate = hex(r).length() + unsigned.size() * SIG_HEX_ESTIMATE + proofEstimate(r);
+            int estimate = witnessedHex(r) + unsigned.size() * SIG_HEX_ESTIMATE;
             if (estimate > MAX_POST_HEX)
-                return new JSONObject().put("error", "Transaction too large for the node link (~" + estimate + " chars) — use fewer coins. Nothing was signed.");
+                return new JSONObject().put("error", "Transaction too large for the node link (~" + estimate + " chars). Nothing was signed.");
             if (!store.recordSigned(norm(t.getTransactionID().to0xString())))   // durable BEFORE any signature exists
                 return new JSONObject().put("error", "Could not record this signature on the phone. Nothing was signed.");
             for (int k : needed) {
@@ -1255,10 +1257,22 @@ public final class VirtualWallet {
         if (!store.saveSignerState(st.toString())) throw new IllegalStateException("Could not save the change on the phone. Signing stays stopped.");
     }
 
-    /** Hex chars of the coin + script proofs still to be attached before posting. */
-    private int proofEstimate(TxnRow r) {
-        int have = r.getWitness().getAllCoinProofs().size(), inputs = r.getTransaction().getAllInputs().size();
-        return Math.max(0, inputs - have) * 3_000;
+    /** Hex chars this row will post with, all but the signatures still to come: a copy gets the same coin + script
+     *  proofs txnbasics attaches. 0.4.0: a flat 3,000 per input left out the scripts (a pool covenant alone ~2,600 hex)
+     *  and every token proof repeats its descriptor, so a 2-pool MxUSD swap from 2 coins passed this check, was signed,
+     *  then refused at txncheck - a one-time leaf burnt per attempt. Now the refusal comes before any signature.
+     *  A row whose proofs or scripts this phone cannot produce (a counterparty attaches them: the maker side of a fill)
+     *  keeps the old estimate, 3,000 per input still without a proof. */
+    private int witnessedHex(TxnRow r) throws Exception {
+        String unsigned = hex(r);
+        try {
+            TxnRow copy = TxnRow.ReadFromStream(new DataInputStream(new ByteArrayInputStream(new MiniData(unsigned).getBytes())));
+            attachScripts(copy);
+            return hex(copy).length();
+        } catch (Exception notHere) {
+            int have = r.getWitness().getAllCoinProofs().size(), inputs = r.getTransaction().getAllInputs().size();
+            return unsigned.length() + Math.max(0, inputs - have) * 3_000;
+        }
     }
 
     /** Wall clock, after checking it against the chain tip's time. A restored account's pending floor is set here, from
@@ -1374,9 +1388,19 @@ public final class VirtualWallet {
      *  the chain (proven on mainnet 9 Nov: AtomiX lock + claim, pool swap/create/close, DEX take). */
     private JSONObject post(TxnRow r) throws Exception {
         admit();
+        List<CoinProof> asSigned = new ArrayList<>(r.getWitness().getAllCoinProofs());
         refreshProofs(r);
         TxnRow out = new TxnRow(freshId(), r.getTransaction(), r.getWitness());
         String hex = hex(out);
+        if (hex.length() > MAX_POST_HEX && !asSigned.isEmpty()) {
+            // 0.4.0 (review 9 Dec 2026): proofs fresher by a block can grow past the link AFTER the signature - post the
+            // proofs it was checked and signed with instead, seconds old and still valid up to the node's tip
+            Witness w = r.getWitness();
+            w.clearCoinProofs();
+            for (CoinProof cp : asSigned) w.addCoinProof(cp);
+            out = new TxnRow(freshId(), r.getTransaction(), w);
+            hex = hex(out);
+        }
         if (hex.length() > MAX_POST_HEX) return fail("txnpost", "Transaction too large for the node link (" + hex.length() + " chars) — split it. Nothing was posted.");
         JSONObject res;
         try { res = node.call("postfrom data:" + hex + " mine:false"); }

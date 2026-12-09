@@ -46,7 +46,7 @@ TESTS=""
 for c in ActivityTimelineTest ArchiveHardeningTest BackupCheckTest BackupStateTest BlockOwnerRecoveryTest BoundedRecoveryTest CmdTest \
   CoinLockTest CollectConfirmationTest CollectSweeperTest ExistingWalletRecoveryTest ExitAuthorityTest ExitTicketTest FundingCoinsTest \
   InputAvailabilityTest KeyUsesTest NetFetchTest OwnerKeyReasonTest OwnPoolRecordTest PoolActivityTest PoolBackupBundleTest \
-  PoolBookStateTest PoolCalcTest PoolCovenantTest PoolHistorySyncTest PoolRouterTest PoolsReviewedWriteTest PoolStatementTest PoolTest \
+  PoolBookStateTest PoolCalcTest PoolCovenantTest PoolHistorySyncTest PoolRouterTest PhoneSignedRouteTest PoolsReviewedWriteTest PoolStatementTest PoolTest \
   ReceiptRecoveryTest ReserveRecoveryTest RestoreExitRefusalTest SerialQueueTest StrandingWatchTest TestJson TokenBalanceTest \
   TokenMetadataTest TrackHygieneTest TransactionSafetyTest TxClassifierTest UtilTest VirtualCurveTest; do
   TESTS="$TESTS $P/$c.java"

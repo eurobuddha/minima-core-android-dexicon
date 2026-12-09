@@ -77,6 +77,41 @@ public class CompositeRouterTest {
         assertTrue(p.totalMinima.compareTo(new BigDecimal("10")) >= 0);
     }
 
+    /** 0.4.0: a phone-signed (Trading Account) take routes through at most PandaPools PHONE_POOLS pools - 3 MxUSD pools
+     *  alone measured over the 40,000-hex node link. The host-node default keeps every pool it can use. */
+    @Test public void aPhoneSignedTakeUsesAtMostTheCappedPools() {
+        List<Pool> pools = Arrays.asList(pool("1000", "10"), pool("1001", "10"), pool("1002", "10"), pool("1003", "10"), pool("1004", "10"));
+        CompositeRouter.Plan free = CompositeRouter.plan(new ArrayList<>(), pools, true, new BigDecimal("50"), new BigDecimal("0.020"), 200);
+        assertTrue("uncapped spreads over more than 2 pools", free.poolCount() > 2);
+        int cap = com.eurobuddha.pandapools.PoolRouter.maxPools(true);
+        CompositeRouter.Plan capped = CompositeRouter.plan(new ArrayList<>(), pools, true, new BigDecimal("50"), new BigDecimal("0.020"), 200, cap);
+        assertFalse(capped.isEmpty());
+        assertTrue(capped.poolCount() >= 1 && capped.poolCount() <= cap);
+        assertTrue(capped.totalMinima.compareTo(new BigDecimal("50")) >= 0);
+    }
+
+    /** Orders only, and orders that would refill a dropped pool: never more takes than the phone cap. */
+    @Test public void aPhoneSignedTakeNeverTakesMoreOrdersThanTheCap() {
+        List<Order5> book = Arrays.asList(order("0xD1", true, "10", "0.0101"), order("0xD2", true, "10", "0.0102"),
+                order("0xD3", true, "10", "0.0103"), order("0xD4", true, "10", "0.0104"), order("0xD5", true, "10", "0.0105"));
+        int cap = com.eurobuddha.pandapools.PoolRouter.maxPools(true);
+        CompositeRouter.Plan only = CompositeRouter.plan(book, new ArrayList<>(), true, new BigDecimal("50"), new BigDecimal("0.020"), 200, cap);
+        assertTrue("orders only: " + only.orderTakes.size(), only.orderTakes.size() <= cap);
+        CompositeRouter.Plan mixed = CompositeRouter.plan(book, Arrays.asList(pool("1000", "10")), true, new BigDecimal("50"), new BigDecimal("0.020"), 200, cap);
+        assertTrue("orders + pools: " + mixed.orderTakes.size() + "+" + mixed.poolCount(), mixed.orderTakes.size() + mixed.poolCount() <= cap);
+        assertEquals("host: all five", 5, CompositeRouter.plan(book, new ArrayList<>(), true, new BigDecimal("50"), new BigDecimal("0.020"), 200).orderTakes.size());
+    }
+
+    /** On the phone each order take counts as a pool: one order plus pools stays within the cap. */
+    @Test public void aPhoneSignedTakeCountsOrdersAgainstTheCap() {
+        List<Order5> book = Arrays.asList(order("0xC1", true, "10", "0.0101"));
+        List<Pool> pools = Arrays.asList(pool("1000", "10"), pool("1001", "10"), pool("1002", "10"), pool("1003", "10"));
+        int cap = com.eurobuddha.pandapools.PoolRouter.maxPools(true);
+        CompositeRouter.Plan p = CompositeRouter.plan(book, pools, true, new BigDecimal("60"), new BigDecimal("0.020"), 200, cap);
+        assertFalse(p.isEmpty());
+        assertTrue("orders + pools within the cap: " + p.orderTakes.size() + "+" + p.poolCount(), p.orderTakes.size() + p.poolCount() <= cap);
+    }
+
     @Test public void cheaperPoolBeatsWorseAsk() {
         List<Order5> book = Arrays.asList(order("0xC1", true, "100", "0.020"));
         CompositeRouter.Plan p = CompositeRouter.plan(book, Arrays.asList(pool("1000", "10")),

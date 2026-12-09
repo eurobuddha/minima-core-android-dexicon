@@ -34,6 +34,9 @@ import java.util.List;
 final class BasicPools {
     /** Over this price impact the order is big for the pools: ③ Exchange, at your own price, is suggested instead. */
     static final BigDecimal BIG_IMPACT_PCT = new BigDecimal("3");
+    /** 0.4.0: on the Trading Account this phone signs, and a route over more pools than the node link takes was refused
+     *  to sign (~42,000 hex for a 3 MxUSD buy over 4 pools); route through only the pools that fit, as SwapView does. */
+    private int maxPools() { return PoolRouter.maxPools(!HostMode.on() && com.eurobuddha.account.Account.exists(act)); }
 
     private final MainActivity act;
     private final LinearLayout root, sideRow, status;
@@ -179,7 +182,7 @@ final class BasicPools {
                     scanned ? "Open Exchange" : null, () -> act.basicGo(BasicView.EXCHANGE, buy, false), false));
         } else if (in == null || in.signum() <= 0) {
             getAmt.setText("0");
-        } else if (!(r = PoolRouter.route(new ArrayList<>(pools), !buy, in)).ok) {
+        } else if (!(r = PoolRouter.route(new ArrayList<>(pools), !buy, in, maxPools())).ok) {
             getAmt.setText("—");
             status.addView(BasicView.note(c, "That's more than the pools can take at once. Try a smaller amount, or set your own price on ③ Exchange.",
                     "Open Exchange", () -> act.basicGo(BasicView.EXCHANGE, buy, false), false));
@@ -211,7 +214,7 @@ final class BasicPools {
         final boolean dir = !buy;   // PoolRouter: minimaToToken
         BigDecimal in = parse(amount.getText().toString());
         if (in == null || in.signum() <= 0) return;
-        final PoolRouter.Route r = PoolRouter.route(new ArrayList<>(pools), dir, in);   // the pools being confirmed are pinned in r
+        final PoolRouter.Route r = PoolRouter.route(new ArrayList<>(pools), dir, in, maxPools());   // the pools being confirmed are pinned in r
         if (!r.ok) { act.toast("That's more than the pools can take at once."); return; }
         String pay = BasicView.amount(r.totalIn, 8) + (dir ? " MINIMA" : " MxUSD"), get = BasicView.amount(r.totalOut, 8) + (dir ? " MxUSD" : " MINIMA");
         Context c = act;
@@ -271,23 +274,23 @@ final class BasicPools {
         if (!posting || inFlight || closed) return;
         if (SystemClock.uptimeMillis() >= giveUpAt) { atDeadline(); return; }
         final boolean dir = pendingDir;
-        final PoolRouter.Route r = pools.isEmpty() ? null : PoolRouter.route(new ArrayList<>(pools), dir, pendingIn);
+        final PoolRouter.Route r = pools.isEmpty() ? null : PoolRouter.route(new ArrayList<>(pools), dir, pendingIn, maxPools());
         if (r == null || !r.ok) {
             if (!retryOnScan) failed("The pools could not take this swap. Nothing was sent.");
             return;
         }
         if (retryOnScan && !poolCoinsChanged(failedPoolCoins, r)) return;
-        final List<String> attemptedCoins = poolCoinIds(r);
-        final String summary = "−" + r.totalIn.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MINIMA" : " MxUSD")
+        // read after the result: PoolTxn re-routes r through fewer pools, in place, if the phone refuses it for size
+        final java.util.function.Supplier<String> summary = () -> "−" + r.totalIn.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MINIMA" : " MxUSD")
                 + "  ·  +" + r.totalOut.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString() + (dir ? " MxUSD" : " MINIMA");
-        pendingSummary = summary;
+        pendingSummary = summary.get();
         retryOnScan = false;
         act.uiHandler().removeCallbacks(rescanRetry);
         inFlight = true;
         quote();
         new PoolTxn(act.node()).swap(r, dir, new PoolTxn.Result() {
             @Override public void onPosted(String txpowid) {
-                ActivityLog.record(act, ActivityLog.SWAP, summary, txpowid, act.chainBlock());
+                ActivityLog.record(act, ActivityLog.SWAP, summary.get(), txpowid, act.chainBlock());
                 act.runOnUiThread(() -> {
                     clearPending(); amount.setText(""); quote();
                     if (act.pools() != null) act.pools().refresh();
@@ -297,8 +300,9 @@ final class BasicPools {
             @Override public void onFailed(String message) {
                 act.runOnUiThread(() -> {
                     inFlight = false;
+                    pendingSummary = summary.get();
                     if (repriceable(message) && !closed && SystemClock.uptimeMillis() < giveUpAt) {
-                        failedPoolCoins = attemptedCoins;
+                        failedPoolCoins = poolCoinIds(r);   // the pools actually sent, after any re-route
                         retry(); return;
                     }
                     failed(message);

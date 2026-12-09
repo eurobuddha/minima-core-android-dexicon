@@ -331,7 +331,9 @@ final class BasicAtomix {
         List<OtcOffer> lps = providers();
         List<OtcDb.Deal> open = new ArrayList<>();
         for (OtcDb.Deal d : host.otcDeals()) if (!OtcController.isTerminal(d.status)) open.add(d);
-        StringBuilder sig = new StringBuilder();
+        // 0.4.0: never empty - every reset sets otcSig to "", so an empty board (no provider online, no deal) matched it
+        // and returned before the page was ever built: Private deals stayed blank instead of "No providers online".
+        StringBuilder sig = new StringBuilder("otc|");
         for (OtcOffer o : lps) sig.append(o.commsPublicId).append(o.sells()).append(o.sellSize).append(o.buys()).append(o.buySize).append('|');
         for (OtcDb.Deal d : open) sig.append(d.ref).append(d.status).append(d.whoseTurn).append(d.amount).append(d.price).append('|');
         if (sig.toString().equals(otcSig)) return;

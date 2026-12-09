@@ -44,29 +44,43 @@ public final class CompositeRouter {
 
     public static Plan plan(Collection<Order5> book, List<Pool> pools, boolean takerBuys,
                             BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock) {
-        return planInternal(book, filterPair(pools), takerBuys, wantMinima, limitPrice, chainBlock);
+        return plan(book, pools, takerBuys, wantMinima, limitPrice, chainBlock, PoolRouter.MAX_POOLS);
+    }
+
+    /** 0.4.0: through at most {@code maxPools} pools. When this phone signs (the Trading Account) the take must fit the
+     *  40,000-hex node link, where 3 MxUSD pools alone measured ~41,000: MainActivity passes PandaPools PHONE_POOLS. */
+    public static Plan plan(Collection<Order5> book, List<Pool> pools, boolean takerBuys,
+                            BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock, int maxPools) {
+        return planInternal(book, filterPair(pools), takerBuys, wantMinima, limitPrice, chainBlock, maxPools);
     }
 
     private static Plan planInternal(Collection<Order5> book, List<Pool> pools, boolean takerBuys,
-                                     BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock) {
-        Plan p = routeOnce(book, pools, takerBuys, wantMinima, limitPrice, chainBlock);
-        while (p.capacityUnits() > MAX_CAPACITY_UNITS && p.poolRoute != null && p.poolRoute.poolsUsed > 0) {
+                                     BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock, int maxPools) {
+        // a phone-signed take (maxPools below MAX_POOLS) also counts each order take as a pool: an order coin brings its own
+        // proof and V5 covenant script, about half a pool, so the take stays within the node link. Orders are capped up
+        // front too, so dropping a pool can never refill the take with more orders than fit (review 9 Dec 2026)
+        boolean phone = maxPools < PoolRouter.MAX_POOLS;
+        int orderCap = phone ? maxPools : SweepPlanner.MAX_ORDERS;
+        Plan p = routeOnce(book, pools, takerBuys, wantMinima, limitPrice, chainBlock, orderCap);
+        while ((p.capacityUnits() > MAX_CAPACITY_UNITS || p.poolCount() + (phone ? p.orderTakes.size() : 0) > maxPools)
+                && p.poolRoute != null && p.poolRoute.poolsUsed > 0) {
             Pool drop = smallestPool(p.poolRoute, takerBuys);
             if (drop == null) break;
             List<Pool> reduced = new ArrayList<>();
             for (Pool pool : pools) if (pool != drop) reduced.add(pool);
             if (reduced.size() == pools.size()) break;
             pools = reduced;
-            p = routeOnce(book, pools, takerBuys, wantMinima, limitPrice, chainBlock);
+            p = routeOnce(book, pools, takerBuys, wantMinima, limitPrice, chainBlock, orderCap);
         }
         return p;
     }
 
     private static Plan routeOnce(Collection<Order5> book, List<Pool> pools, boolean takerBuys,
-                                  BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock) {
+                                  BigDecimal wantMinima, BigDecimal limitPrice, long chainBlock, int orderCap) {
         Plan plan = new Plan();
         if (wantMinima == null || wantMinima.signum() <= 0) return plan;
         List<Order5> orders = orders(book, takerBuys, limitPrice, chainBlock);
+        if (orders.size() > orderCap) orders = new ArrayList<>(orders.subList(0, orderCap));
         BigDecimal chunk = wantMinima.divide(new BigDecimal(SLICES), PriceMath.MINIMA_DP, RoundingMode.UP);
         BigDecimal remaining = wantMinima;
         BigDecimal poolTarget = BigDecimal.ZERO;

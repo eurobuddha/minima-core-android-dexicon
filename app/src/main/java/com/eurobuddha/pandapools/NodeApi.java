@@ -75,6 +75,10 @@ public class NodeApi {
 
     Context context() { return mContext.getApplicationContext(); }
 
+    /** True when this phone signs (the Trading Account) and every post must fit the node link. Inside a host app
+     *  (Pandamonium) the host node signs, so pool routes keep all their pools (0.4.0). */
+    public boolean phoneSigns() { return !com.eurobuddha.dexicon.HostMode.on() && com.eurobuddha.account.Account.exists(context()); }
+
     static boolean writesFunds(String command) {
         String verb = command == null ? "" : command.trim().split("\\s+", 2)[0];
         return verb.equals("sign") || verb.equals("txnsign") || verb.equals("txnpost") || verb.equals("send")

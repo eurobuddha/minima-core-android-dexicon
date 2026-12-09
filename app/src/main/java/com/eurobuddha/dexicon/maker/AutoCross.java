@@ -33,6 +33,9 @@ public final class AutoCross {
     public static final String RECENT = "mm_cross", POOL_STATUS = "mm_pool", PENDING = "mm_cross_pending", REVIEW = "mm_review";
     static final BigDecimal KEEP = new BigDecimal("0.995"), MIN_MINIMA = BigDecimal.ONE;
     static final long HOUR_MS = 3_600_000L, FAIL_GAP_MS = 60_000L;
+    /** 0.4.0: a cross refused for the phone's node link is the same refusal every minute while the pool stays out of
+     *  line (each try an Activity row, the log keeping 60): wait half an hour before trying that again. */
+    static final long SIZE_GAP_MS = 30 * 60_000L;
     private static final MathContext MC = new MathContext(40, RoundingMode.HALF_UP);
 
     /** A cross to make: {@code sell} MINIMA into the pool (else buy), stopping at {@code limit}, at most {@code want}. */
@@ -51,6 +54,12 @@ public final class AutoCross {
 
     /** Pure. The cross my live rungs call for against these pools, or null when the pool is in line (or it would not pay). */
     public static Decision decide(List<Pool> pools, List<MyOrder> rungs, double mexcMid) {
+        return decide(pools, rungs, mexcMid, com.eurobuddha.dexicon.resting.PoolRouter.MAX_POOLS);
+    }
+
+    /** As {@link #decide(List, List, double)} through at most {@code maxPools} pools: PandaPools' PHONE_POOLS when this
+     *  phone signs (the Trading Account), whose posts must fit the 40,000-hex node link (0.4.0). */
+    public static Decision decide(List<Pool> pools, List<MyOrder> rungs, double mexcMid, int maxPools) {
         if (!(mexcMid > 0) || pools == null || rungs == null) return null;
         BigDecimal hi = null, lo = null;
         for (Pool p : pools) {
@@ -75,7 +84,7 @@ public final class AutoCross {
         boolean sell = buyGap == null || (sellGap != null && sellGap.compareTo(buyGap) >= 0);   // the side further out of line
         // a buy pays at most bestBid per MINIMA, and the crossed bids' coins hold Σ price × remaining: size it so they always cover it
         BigDecimal limit = sell ? bestAsk : bestBid, want = sell ? askWant : bidCash.divide(bestBid, 8, RoundingMode.DOWN);
-        CompositeRouter.Plan plan = CompositeRouter.plan(new ArrayList<>(), pools, !sell, want, limit, 0);
+        CompositeRouter.Plan plan = CompositeRouter.plan(new ArrayList<>(), pools, !sell, want, limit, 0, maxPools);
         if (plan.isEmpty() || plan.poolMinima.compareTo(MIN_MINIMA) < 0) return null;
         BigDecimal eff = plan.effectivePrice, mexc = BigDecimal.valueOf(mexcMid);
         if (sell ? eff.compareTo(limit) < 0 || eff.compareTo(mexc) <= 0 : eff.compareTo(limit) > 0 || eff.compareTo(mexc) >= 0) return null;
@@ -94,7 +103,7 @@ public final class AutoCross {
     private final DexTxn txn;
     private final Runnable changed;
     private boolean inFlight, crossed;
-    private long failedMs;
+    private long failedMs, failGapMs = FAIL_GAP_MS;
 
     public AutoCross(NodeApi node, DexDb db, Runnable changed) {
         this.node = node; this.db = db; this.changed = changed;
@@ -112,12 +121,13 @@ public final class AutoCross {
         db.setMeta(REVIEW,"");
         pools.refresh();
         if (!pools.current()) { done.run(); return; }
-        Decision d = decide(pools.pools(), rungs(), MexcFeed.mid());
+        Decision d = decide(pools.pools(), rungs(), MexcFeed.mid(),
+                com.eurobuddha.pandapools.PoolRouter.maxPools(!com.eurobuddha.dexicon.HostMode.on() && node.hasAccount()));
         long now = System.currentTimeMillis();
         List<Long> recent = recent(now);
         int cap = perHour(c);
         String why = !c.autoCross ? " (auto-cross off)" : !MexcFeed.fresh() ? " (waiting: MEXC price not fresh)"
-                : recent.size() >= cap ? " (waiting: " + cap + " crosses this hour)" : now - failedMs < FAIL_GAP_MS ? " (retrying shortly)" : "";
+                : recent.size() >= cap ? " (waiting: " + cap + " crosses this hour)" : now - failedMs < failGapMs ? (failGapMs == SIZE_GAP_MS ? " (waiting: too large to sign on this phone)" : " (retrying shortly)") : "";
         db.setMeta(POOL_STATUS, !(MexcFeed.mid() > 0) ? "waiting for the MEXC price" : d == null ? "pool in line with your ladder" : d.line() + why);
         if (d == null || !why.isEmpty() || inFlight) { done.run(); return; }
         inFlight = true;
@@ -293,6 +303,7 @@ public final class AutoCross {
 
     private void fail(String message, String actId, Runnable done) {
         inFlight = false; failedMs = System.currentTimeMillis();
+        failGapMs = message != null && message.contains("node link") ? SIZE_GAP_MS : FAIL_GAP_MS;
         if (actId != null) ActivityLog.update(db, actId, a -> a.put("stage", ActivityLog.FAILED).put("reason", "Auto-cross: " + message));
         android.util.Log.i("Dexicon", "auto-cross failed: " + message);
         changed.run();

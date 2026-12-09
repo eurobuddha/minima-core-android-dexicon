@@ -547,8 +547,8 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         final BigDecimal fastOffered = offered(buy, price);
         busy = true; setStage("Calculating quote…"); repaint();
         quoteExec.execute(() -> {
-            final Decision d = source == SRC_BOTH ? decideBoth(buy, price, amount, best, fastOffered, orders, pools, block)
-                                                  : decide(buy, price, amount, best, orders, pools, block);
+            final Decision d = source == SRC_BOTH ? decideBoth(buy, price, amount, best, fastOffered, orders, pools, block, phonePools())
+                                                  : decide(buy, price, amount, best, orders, pools, block, phonePools());
             ui.post(() -> {
                 if (closed) return;
                 busy = false; setStage(""); repaint();
@@ -599,15 +599,15 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     }
 
     static Decision decideBoth(boolean buy, BigDecimal price, BigDecimal amount, Envelope best, BigDecimal fastOffered,
-                               List<Order5> orders, List<Pool> pools, long block) {
+                               List<Order5> orders, List<Pool> pools, long block, int maxPools) {
         if (best == null || fastOffered.signum() <= 0 || (orders.isEmpty() && pools.isEmpty())) return new Decision("NONE", null, null);
         try {
-            CompositeRouter.Plan cheap = CompositeRouter.plan(orders, pools, buy, amount, new BigDecimal(best.price), block);
-            CompositeRouter.Plan atLimit = CompositeRouter.plan(orders, pools, buy, amount, price, block);
+            CompositeRouter.Plan cheap = CompositeRouter.plan(orders, pools, buy, amount, new BigDecimal(best.price), block, maxPools);
+            CompositeRouter.Plan atLimit = CompositeRouter.plan(orders, pools, buy, amount, price, block, maxPools);
             BigDecimal[] q = split(amount, cheap == null || cheap.isEmpty() ? BigDecimal.ZERO : cheap.totalMinima, fastOffered,
                     atLimit == null || atLimit.isEmpty() ? BigDecimal.ZERO : atLimit.totalMinima);
             if (q[0].signum() <= 0 || q[1].signum() <= 0) return new Decision("NONE", null, null);
-            CompositeRouter.Plan chain = CompositeRouter.plan(orders, pools, buy, q[0], price, block);
+            CompositeRouter.Plan chain = CompositeRouter.plan(orders, pools, buy, q[0], price, block, maxPools);
             if (chain == null || chain.isEmpty()) return new Decision("NONE", null, null);
             return new Decision("BOTH", chain, null, chain.totalMinima, q[1]);
         } catch (RuntimeException invalid) { return new Decision(null, null, "Could not calculate this quote. Refresh and check the amounts."); }
@@ -622,14 +622,14 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
     private void confirmBoth(Decision d, boolean buy, BigDecimal price) {
         confirmComposite(d.full, buy, d.chainQ, price, null, d.fastQ);
     }
-    static Decision decide(boolean buy, BigDecimal price, BigDecimal amount, Envelope best, List<Order5> orders, List<Pool> pools, long block) {
+    static Decision decide(boolean buy, BigDecimal price, BigDecimal amount, Envelope best, List<Order5> orders, List<Pool> pools, long block, int maxPools) {
         String fast = best != null ? "FAST" : "REST";
         if (orders.isEmpty() && pools.isEmpty()) return new Decision(fast, null, null);
         BigDecimal fastQty = best == null ? null : amount.min(new BigDecimal(best.amount));
         CompositeRouter.Plan full, head;
         try {
-            full = CompositeRouter.plan(orders, pools, buy, amount, price, block);
-            head = fastQty == null ? full : CompositeRouter.plan(orders, pools, buy, fastQty, price, block);
+            full = CompositeRouter.plan(orders, pools, buy, amount, price, block, maxPools);
+            head = fastQty == null ? full : CompositeRouter.plan(orders, pools, buy, fastQty, price, block, maxPools);
         } catch (RuntimeException invalid) { return new Decision(null, null, "Could not calculate this quote. Refresh and check the amounts."); }
         if (SourcePick.restingFirst(head, fastQty, best == null ? null : new BigDecimal(best.price), buy)) return new Decision(routeName(full), full, null);
         return new Decision(fast, null, null);
@@ -657,8 +657,8 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         if (!key.equals(routeKey[source])) {
             routeKey[source] = key;
             quoteExec.execute(() -> {
-                final Decision d = source == SRC_BOTH ? decideBoth(buy, price, amount, best, fastOffered, orders, pools, block)
-                                                      : decide(buy, price, amount, best, orders, pools, block);
+                final Decision d = source == SRC_BOTH ? decideBoth(buy, price, amount, best, fastOffered, orders, pools, block, phonePools())
+                                                      : decide(buy, price, amount, best, orders, pools, block, phonePools());
                 ui.post(() -> {
                     if (closed || !key.equals(routeKey[source])) return;
                     routeReadyKey[source] = key; routeDec[source] = d;
@@ -765,6 +765,12 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                 .show());
     }
 
+    /** Pools a BOOK+POOL take may route through: when this phone signs (the Trading Account) the take must fit the node
+     *  link, else the host node signs and all pools stay (0.4.0). */
+    private int phonePools() {
+        return com.eurobuddha.pandapools.PoolRouter.maxPools(!HostMode.on() && com.eurobuddha.account.Account.exists(this));
+    }
+
     private void executeComposite(CompositeRouter.Plan plan, boolean buy, BigDecimal amount, BigDecimal price, int retry) {
         if (gateRefuses()) { setStage(""); return; }
         if (busy) { toast("A transaction is in progress"); return; }
@@ -818,7 +824,8 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                 // 2 = after a consolidate. A wait can leave the wallet still too fragmented for 8 inputs, so a failure
                 // after a wait goes on to consolidate; a failure after a consolidate is final.
                 if (retry < 2 && message != null && (message.startsWith("Wallet has") || message.contains("Too many transaction inputs")
-                        || message.contains("needs more than") || message.contains("TxPoW size") || message.contains("too large")))
+                        || message.contains("needs more than") || message.contains("TxPoW size")
+                        || (message.contains("too large") && !message.contains("node link"))))   // 0.4.0: a consolidate signs (a leaf) and cannot shrink a route
                     autoFund(buy, amount, price, buy ? Tokens.MXUSD() : Tokens.MINIMA, buy ? plan.totalMxusd : plan.totalMinima, message, retry);
                 else {
                     toast(message);
@@ -883,7 +890,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
                     final List<Order5> orders = new ArrayList<>(restingBook().values());
                     final List<Pool> pools = new ArrayList<>(restingPools());
                     CompositeRouter.Plan again;
-                    try { again = CompositeRouter.plan(orders, pools, buy, amount, price, chainBlock); } catch (RuntimeException e) { again = null; }
+                    try { again = CompositeRouter.plan(orders, pools, buy, amount, price, chainBlock, phonePools()); } catch (RuntimeException e) { again = null; }
                     if (again == null || again.isEmpty()) { setStage(""); toast("The liquidity moved past your limit while the wallet settled — nothing was traded"); return; }
                     setStage("Wallet ready — retrying your " + (buy ? "buy" : "sell"));
                     executeComposite(again, buy, amount, price, nextRetry);
@@ -1368,7 +1375,7 @@ public class MainActivity extends com.eurobuddha.pandapools.MainActivity {
         busy = true; setStage("Sweep part 2 · quoting on-chain"); repaint();
         quoteExec.execute(() -> {
             CompositeRouter.Plan p2;
-            try { p2 = CompositeRouter.plan(orders, pools, buy, chainQ, price, block); } catch (RuntimeException e) { p2 = null; }
+            try { p2 = CompositeRouter.plan(orders, pools, buy, chainQ, price, block, phonePools()); } catch (RuntimeException e) { p2 = null; }
             final CompositeRouter.Plan plan = p2;
             ui.post(() -> {
                 if (closed) return;

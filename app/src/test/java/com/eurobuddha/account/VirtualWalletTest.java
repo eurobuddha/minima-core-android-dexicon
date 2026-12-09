@@ -215,6 +215,42 @@ public class VirtualWalletTest {
         assertEquals(java.util.Arrays.asList("mine:false", "mine:false"), posts);
     }
 
+    /** 0.4.0 (review 9 Dec 2026): proofs refreshed at the post can be longer than the ones the size check measured and
+     *  the signature covered (a block landed in between). Past the link, the as-signed proofs are posted instead of
+     *  refusing after the signature (a leaf already spent). */
+    @Test public void proofsThatGrowAtThePostFallBackToTheAsSignedOnes() throws Exception {
+        AccountKeysTest.Mem mem = new AccountKeysTest.Mem();
+        AccountKeys k = AccountKeys.fromPhrase(AccountKeysTest.PHRASE, mem, null);
+        org.minima.objects.Coin c = new org.minima.objects.Coin(new org.minima.objects.base.MiniData("0x" + String.format("%064X", 0xE0)),
+                new org.minima.objects.base.MiniData(k.address(0)), new org.minima.objects.base.MiniNumber("5"), new org.minima.objects.base.MiniData("0x00"));
+        java.util.function.IntFunction<String> proofAt = depth -> {
+            org.minima.objects.mmr.MMRProof p = new org.minima.objects.mmr.MMRProof(new org.minima.objects.base.MiniNumber(1));
+            for (int i = 0; i < depth; i++) p.addProofChunk(i % 2 == 0, new org.minima.objects.mmr.MMRData(
+                    new org.minima.objects.base.MiniData("0x" + String.format("%064X", i)), new org.minima.objects.base.MiniNumber("1")));
+            return org.minima.objects.base.MiniData.getMiniDataVersion(new org.minima.objects.CoinProof(c, p)).to0xString();
+        };
+        int[] depth = {1};
+        FakeNode n = new FakeNode() {
+            @Override public JSONObject call(String cmd) throws Exception {
+                if (cmd.startsWith("coinexport coinid:")) { calls.add(cmd); return new JSONObject().put("status", true).put("response", new JSONObject().put("data", proofAt.apply(depth[0]))); }
+                return super.call(cmd);
+            }
+        };
+        VirtualWallet w = new VirtualWallet(n, k, new Store(), Collections.emptySet());
+        w.handle("newaddress");
+        w.handle("txncreate id:g");
+        assertTrue(w.handle("txninput id:g coinid:" + c.getCoinID().to0xString()).getBoolean("status"));
+        assertTrue(w.handle("txnbasics id:g").getBoolean("status"));   // as-built proof: depth 1
+        int built = w.handle("txnexport id:g").getJSONObject("response").getString("data").length();
+        w.handle("txnstate id:g port:0 value:0x" + "CD".repeat((VirtualWallet.MAX_POST_HEX - built - 2_000) / 2));
+        depth[0] = 40;   // a block later the node's proof is much longer
+        JSONObject r = w.handle("txnpost id:g");
+        String post = null;
+        for (String cmd : n.calls) if (cmd.startsWith("postfrom data:")) post = cmd.substring("postfrom data:".length(), cmd.lastIndexOf(' '));
+        assertNotNull("posted with the as-signed proofs, not refused after the signature: " + r, post);
+        assertTrue(post.length() <= VirtualWallet.MAX_POST_HEX);
+    }
+
     @Test public void aPostWithNoAnswerIsUncertainNeverFailed() throws Exception {
         FakeNode n = new FakeNode() {
             @Override public JSONObject call(String cmd) throws Exception {
@@ -750,10 +786,48 @@ public class VirtualWalletTest {
         w.handle("newaddress");
         w.handle("txncreate id:big");
         for (String id : exports.keySet()) assertTrue(w.handle("txninput id:big coinid:" + id).getBoolean("status"));
-        for (int i = 0; i < 7; i++) w.handle("txnstate id:big port:" + i + " value:0x" + "AB".repeat(1000));
+        for (int i = 0; i < 8; i++) w.handle("txnstate id:big port:" + i + " value:0x" + "AB".repeat(1000));   // 0.4.0: 8 - the check now measures the (small) proofs
         JSONObject r = w.handle("txnsign id:big publickey:" + k.publicKey(0));
         assertFalse("two keys still to sign do not fit the node link", r.getBoolean("status"));
         assertTrue(r.getString("error"), r.getString("error").contains("Nothing was signed"));
+        assertEquals("no leaf spent", 0, mem.currentUses(0));
+    }
+
+    /** 0.4.0: the size check counted 3,000 per proof still to attach and no scripts, but a token proof repeats the
+     *  token descriptor (MxUSD pool swaps): a row the old estimate let through was signed, then refused at txncheck - a
+     *  leaf burnt per try. The check now measures the proofs and scripts the post will carry, before any signature. */
+    @Test public void theSizeCheckMeasuresTheRealProofsBeforeTheFirstLeaf() throws Exception {
+        AccountKeysTest.Mem mem = new AccountKeysTest.Mem();
+        AccountKeys k = AccountKeys.fromPhrase(AccountKeysTest.PHRASE, mem, null);
+        org.minima.objects.Token big = new org.minima.objects.Token(new org.minima.objects.base.MiniData("0x" + "AB".repeat(32)),
+                new org.minima.objects.base.MiniNumber("0"), new org.minima.objects.base.MiniNumber("1000"),
+                new org.minima.objects.base.MiniString("x".repeat(4_000)), new org.minima.objects.base.MiniString("RETURN TRUE"));
+        org.minima.objects.Coin c = new org.minima.objects.Coin(new org.minima.objects.base.MiniData("0x" + String.format("%064X", 0xD0)),
+                new org.minima.objects.base.MiniData(k.address(0)), new org.minima.objects.base.MiniNumber("5"), big.getTokenID());
+        c.setToken(big);
+        String proof = org.minima.objects.base.MiniData.getMiniDataVersion(
+                new org.minima.objects.CoinProof(c, new org.minima.objects.mmr.MMRProof(new org.minima.objects.base.MiniNumber(1)))).to0xString();
+        assertTrue("the proof alone is well over the old 3,000 allowance", proof.length() > 7_000);
+        FakeNode n = new FakeNode() {
+            @Override public JSONObject call(String cmd) throws Exception {
+                if (cmd.equals("coinexport coinid:" + c.getCoinID().to0xString())) { calls.add(cmd); return new JSONObject().put("status", true).put("response", new JSONObject().put("data", proof)); }
+                return super.call(cmd);
+            }
+        };
+        VirtualWallet w = new VirtualWallet(n, k, new Store(), Collections.emptySet());
+        w.handle("newaddress");
+        w.handle("txncreate id:t");
+        JSONObject in = w.handle("txninput id:t coinid:" + c.getCoinID().to0xString());
+        assertTrue(in.toString(), in.getBoolean("status"));
+        int unsigned = w.handle("txnexport id:t").getJSONObject("response").getString("data").length();
+        // fill state so the OLD estimate (unsigned + 12,000 + 3,000) sits just under 40,000
+        int fill = (VirtualWallet.MAX_POST_HEX - 15_000 - unsigned - 1_000) / 2;
+        w.handle("txnstate id:t port:0 value:0x" + "CD".repeat(fill));
+        int now = w.handle("txnexport id:t").getJSONObject("response").getString("data").length();
+        assertTrue("old estimate fits: " + (now + 15_000), now + 15_000 <= VirtualWallet.MAX_POST_HEX);
+        JSONObject r = w.handle("txnsign id:t publickey:" + k.publicKey(0));
+        assertFalse("its real proof pushes the post over the node link", r.getBoolean("status"));
+        assertTrue(r.getString("error"), r.getString("error").contains("too large for the node link") && r.getString("error").contains("Nothing was signed"));
         assertEquals("no leaf spent", 0, mem.currentUses(0));
     }
 
