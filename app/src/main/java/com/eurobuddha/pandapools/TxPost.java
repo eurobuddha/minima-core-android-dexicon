@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/main/java/com/eurobuddha/pandapools/TxPost.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/main/java/com/eurobuddha/pandapools/TxPost.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import org.json.JSONObject;

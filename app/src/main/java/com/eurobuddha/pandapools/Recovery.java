@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/main/java/com/eurobuddha/pandapools/Recovery.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/main/java/com/eurobuddha/pandapools/Recovery.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import android.content.Context;
@@ -329,7 +329,7 @@ public class Recovery {
         Pool restored = poolFrom(e);
         // A recipe this device already holds keeps its own signing state: re-checking its reserves (the card's
         // button or the automatic pass) is not a wallet restore and must not pause a key the owner has confirmed.
-        // A recipe new to this device starts held, as before (0.3.62).
+        // A recipe new to this device starts held, as before (0.10.20).
         boolean held = true;
         for (Pool saved : OwnPoolStore.all(ctx)) if (restored.address.equalsIgnoreCase(saved.address)) { held = saved.signingStateUnverified; break; }
         restored.signingStateUnverified = held;

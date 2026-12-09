@@ -15,6 +15,10 @@
 #   tests DexiconPoolsKeepAliveTest / DexiconNodeApiShimTest / OwnerCoinGuardTest  Dexicon's own tests of those shims
 #   CombinedBackupUi.java      forked at 0.9.90 for the stock Trading Account (recipes-only backup when the pool owner keys
 #                              come from the account's 24 words); never re-vendored over. Test AccountRestoreRecoveryTest.
+#   StrandingWatch.java        forked at 0.4.1: its notification opens Dexicon on ② My pools under tag "dexicon.pools"
+#                              (never colliding with a host app's untagged ids). Its test StrandingWatchTest stays vendored.
+#   WalletView.java            forked at 0.4.1: reveal() needs act.activity() here, and Dexicon's own TRADING ACCOUNT
+#                              section already carries the "Search the archive again" / "About this account" rows.
 # --check also FAILS on any other file in that package (main or test) that carries no vendored header.
 # NOT vendored at all: BootReceiver, HeartbeatReceiver, PoolWatchWorker (MakerService already keeps the process alive),
 # MainPager, NodeTransport(+Service), HandoverActivity (PandaPools' own app shell). WalletView + Identicon ARE vendored
@@ -33,7 +37,7 @@ for c in ActivityLog ActivityTimeline ActivityView ArchiveNode BackupCheck Backu
   MegaArchive MegaArchiveProofs MyLpView NetFetch NodeBackupCapture OwnerKeyRecovery OwnPoolStore PandaAddrBook PendingCollect Pool \
   PoolActivity PoolBackupBundle PoolBook PoolCalc PoolCalcDialog PoolCovenant PoolHistorySync PoolManager PoolRefresher PoolRepository \
   PoolRouter PoolStatement PoolsView PoolTxn PriceOracle ReAnnouncer ReceiptRecovery Recovery ReserveRecovery RestoreExit SerialQueue \
-  StrandingWatch SwapView TokenBalance TokenMeta TrackHygiene TxClassifier TxPost Ui Util VirtualCurve WalletTools WalletView Identicon WebValidate; do
+  SwapView TokenBalance TokenMeta TrackHygiene TxClassifier TxPost Ui Util VirtualCurve WalletTools Identicon WebValidate; do
   FILES="$FILES $P/$c.java"
 done
 # The Maxima wire codecs PandaPools' ReceiptRecovery reuses (its own copy, under their own package).
@@ -48,7 +52,7 @@ for c in ActivityTimelineTest ArchiveHardeningTest BackupCheckTest BackupStateTe
   InputAvailabilityTest KeyUsesTest NetFetchTest OwnerKeyReasonTest OwnPoolRecordTest PoolActivityTest PoolBackupBundleTest \
   PoolBookStateTest PoolCalcTest PoolCovenantTest PoolHistorySyncTest PoolRouterTest PhoneSignedRouteTest PoolsReviewedWriteTest PoolStatementTest PoolTest \
   ReceiptRecoveryTest ReserveRecoveryTest RestoreExitRefusalTest SerialQueueTest StrandingWatchTest TestJson TokenBalanceTest \
-  TokenMetadataTest TrackHygieneTest TransactionSafetyTest TxClassifierTest UtilTest VirtualCurveTest; do
+  TokenMetadataTest TrackHygieneTest TransactionSafetyTest TxClassifierTest UtilTest VirtualCurveTest MxUsdLabelTest; do
   TESTS="$TESTS $P/$c.java"
 done
 # Byte-for-byte (no header): the four pool screens' layouts, the receipt fixture, and the pinned Minima codecs jar.
@@ -89,7 +93,7 @@ if [ "$MODE" = "--check" ]; then
   [ -z "$pruned" ] || { echo "PRUNED MEGAMMR named in: $pruned"; fail=1; }
   grep -q 'HOST = "eurobuddha.com"' "$DST/$P/MegaArchiveProofs.java" || { echo "MegaMMR host is not eurobuddha.com"; fail=1; }
   # Every other file in the PandaPools package is vendored (header) or one of the Dexicon-owned shims / tests named here.
-  OWNED=" NodeApi MainActivity PoolKeepAliveService Handover Design BuildConfig R DexiconPools DexiconPoolsKeepAliveTest DexiconNodeApiShimTest OwnerCoinGuardTest CombinedBackupUi AccountRestoreRecoveryTest "
+  OWNED=" NodeApi MainActivity PoolKeepAliveService Handover Design BuildConfig R DexiconPools DexiconPoolsKeepAliveTest DexiconNodeApiShimTest OwnerCoinGuardTest CombinedBackupUi AccountRestoreRecoveryTest StrandingWatch WalletView "
   for f in "$DST/$P"/*.java app/src/test/java/$P/*.java; do
     [ -f "$f" ] || continue
     head -1 "$f" | grep -q '^// VENDORED VERBATIM from apks/pandapools ' && continue

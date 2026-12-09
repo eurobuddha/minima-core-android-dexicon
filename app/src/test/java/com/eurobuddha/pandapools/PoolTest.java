@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.24 app/src/test/java/com/eurobuddha/pandapools/PoolTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/test/java/com/eurobuddha/pandapools/PoolTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import static org.junit.Assert.assertEquals;

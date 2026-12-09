@@ -1,4 +1,4 @@
-// VENDORED VERBATIM from apks/pandapools 0.10.12 app/src/test/java/com/eurobuddha/pandapools/UtilTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
+// VENDORED VERBATIM from apks/pandapools 0.10.30 app/src/test/java/com/eurobuddha/pandapools/UtilTest.java by scripts/vendor-pandapools.sh — do not edit here; re-vendor.
 package com.eurobuddha.pandapools;
 
 import static org.junit.Assert.assertEquals;
@@ -86,7 +86,7 @@ public class UtilTest {
 
         p.tokName = "Gold";                                           // a resolved name is preferred
         assertEquals("Gold", p.tokenLabel());
-        p.tokName = "MxUSD";                                          // 0.3.84: but ANOTHER token calling itself
+        p.tokName = "MxUSD";                                          // 0.10.26: but ANOTHER token calling itself
         assertEquals(p.tok, p.tokenLabel());                          // MxUSD is named by its whole id
 
         p.tokName = p.tok;                                            // a "name" that is just the id is no name
