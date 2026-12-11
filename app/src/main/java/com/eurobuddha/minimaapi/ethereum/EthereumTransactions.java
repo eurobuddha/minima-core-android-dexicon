@@ -318,7 +318,7 @@ public final class EthereumTransactions {
     private static boolean matchesFees(SignedRawTransaction signed,JSONObject tx) throws IOException {
         Transaction1559 typed=capped(signed);
         if(typed==null)return signed.getGasPrice().equals(quantity(tx.opt("gasPrice")));
-        return BigInteger.TWO.equals(quantity(tx.opt("type")))
+        return BigInteger.valueOf(2).equals(quantity(tx.opt("type")))
                 && typed.getMaxFeePerGas().equals(quantity(tx.opt("maxFeePerGas")))
                 && typed.getMaxPriorityFeePerGas().equals(quantity(tx.opt("maxPriorityFeePerGas")));
     }

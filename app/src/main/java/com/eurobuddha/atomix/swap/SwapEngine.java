@@ -1561,7 +1561,7 @@ public final class SwapEngine {
         synchronized (GAS_ADMIT) {
             BigInteger needWei = perGasWei.multiply(gas.add(heldGas(key)));
             if (haveWei.compareTo(needWei) < 0) return needWei;
-            GAS_GRANTS.put(key, new long[]{ gas.longValueExact(), System.currentTimeMillis() + holdMs });
+            GAS_GRANTS.put(key, new long[]{ new BigDecimal(gas).longValueExact(), System.currentTimeMillis() + holdMs });
             return null;
         }
     }
@@ -1737,7 +1737,7 @@ public final class SwapEngine {
                 // a buy sweep's parts each admit their own approve + lock at their start; a sell part's withdraw is granted
                 // here and handed to the SellSweep the host builds from this answer
                 if (grant != null && covered > 0) GAS_GRANTS.put(grant, new long[]{
-                        EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(covered)).longValueExact(), System.currentTimeMillis() + WITHDRAW_GRANT_MS });
+                        new BigDecimal(EthHtlc.GAS_WITHDRAW.multiply(BigInteger.valueOf(covered))).longValueExact(), System.currentTimeMillis() + WITHDRAW_GRANT_MS });
             }
             final String why = covered >= parts ? null : sweepGasMessage(covered, parts, free, g[1], buy, wallet.address());
             if (why != null) SwapLog.w("sweep gas: " + why);

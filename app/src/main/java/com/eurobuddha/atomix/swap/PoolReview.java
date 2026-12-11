@@ -67,7 +67,7 @@ public final class PoolReview {
     }
     public static PoolReview fromRequest(JSONObject request)throws Exception {
         JSONObject terms=request.getJSONObject("terms"),m=terms.getJSONObject("message");
-        JSONObject snapshot=new JSONObject().put("version",1).put("revision",Gas.uint(m,"revision").longValueExact())
+        JSONObject snapshot=new JSONObject().put("version",1).put("revision",new BigDecimal(Gas.uint(m,"revision")).longValueExact())
                 .put("m",new BigDecimal(Gas.uint(m,"minimaReserve"),44).toPlainString())
                 .put("u",new BigDecimal(Gas.uint(m,"usdtReserve"),6).toPlainString())
                 .put("nativeGenesis",m.getString("nativeGenesis")).put("chainId",terms.getJSONObject("domain").getString("chainId"))
@@ -104,8 +104,8 @@ public final class PoolReview {
                 throw new IllegalArgumentException("Ethereum gas exceeds the pool wallet limit.");
             long approvals = buy && allowance.compareTo(amount) < 0 ? (allowance.signum() == 0 ? 1 : 2) : 0;
             // swap-gas.cjs budgets a direct refund on an abandoned buy as well as sponsored recovery.
-            long direct = 525000 + (buy ? EthHtlc.GAS_LOCK.longValueExact() : 650000)
-                    + EthHtlc.GAS_WITHDRAW.longValueExact() + 150000 + approvals * EthHtlc.GAS_APPROVE.longValueExact();
+            long direct = 525000 + (buy ? new BigDecimal(EthHtlc.GAS_LOCK).longValueExact() : 650000)
+                    + new BigDecimal(EthHtlc.GAS_WITHDRAW).longValueExact() + 150000 + approvals * new BigDecimal(EthHtlc.GAS_APPROVE).longValueExact();
             long normal = 350000 + (buy ? 272000 + 305000 : 380000 + 125000) + 92000 + approvals * 50000;
             recovery = cap.multiply(BigInteger.valueOf(180000 + 175000 + 75000));
             maximum = cap.multiply(BigInteger.valueOf(direct)).add(recovery);

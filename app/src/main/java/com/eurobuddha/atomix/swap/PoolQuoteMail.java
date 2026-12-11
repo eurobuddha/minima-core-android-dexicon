@@ -9,6 +9,7 @@ import com.eurobuddha.comms.CommsTransport;
 import com.eurobuddha.comms.CryptoProvider;
 import com.eurobuddha.comms.NodeApi;
 import com.eurobuddha.comms.Opened;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.function.BooleanSupplier;
@@ -47,7 +48,7 @@ public final class PoolQuoteMail {
     }
     public static long time(EthRpc rpc) throws Exception {
         JSONObject block=(JSONObject)rpc.call("eth_getBlockByNumber",new JSONArray().put("latest").put(false));
-        return EthRpc.transactionCount(block.get("timestamp")).longValueExact();
+        return new BigDecimal(EthRpc.transactionCount(block.get("timestamp"))).longValueExact();
     }
     public void submit(EthRpc rpc,Credentials signer,CryptoProvider crypto,NodeApi node,SharedPreferences prefs,
             BooleanSupplier active,CommsTransport.SendCb callback) throws Exception {

@@ -101,8 +101,8 @@ android {
         // (unmined sends counted from the journal, restarts included), each sell sweep owns its grant, no funding reading
         // means no start, a withdraw or refund short of ETH is announced again every 10 minutes; DoorHost's automatic USDT
         // forward is admitted through SwapEngine.sendAdmitted (refused, it stays pending and uses no attempt).
-        versionCode 402
-        versionName "0.4.2"
+        versionCode 403
+        versionName "0.4.3"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
