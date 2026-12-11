@@ -267,7 +267,24 @@ public final class OtcController {
         otcDb.addMsg(toRow(m));   // record my own outbound message in the thread
         ui.onDealsChanged();
         m.send(node, crypto, market, new CommsTransport.SendCb() {
-            @Override public void onSent(String txpowid) { res.ok(); }
+            @Override public void onSent(String txpowid) {
+                if (OtcMessage.EXECUTE.equals(type) && OtcDb.ROLE_INSTIGATOR.equals(d.role)
+                        && OtcOffer.LP_SELLS_MINIMA.equals(d.side) && sameMarket(d) && ready()
+                        && OtcDb.sameSnapshot(d, otcDb.getDeal(d.ref))) {
+                    // The maker learns v1.3 support on the TAKE channel. Announce the funded hash
+                    // on first execution and on the existing throttled recovery path.
+                    engine.noteTakeSent(hash, d.peerCommsId);
+                    SwapTake.send(node, crypto, d.peerCommsId, m.from, hash, market, new CommsTransport.SendCb() {
+                        @Override public void onSent(String noticeId) { res.ok(); }
+                        @Override public void onFailed(String error) {
+                            ui.note("OTC buy notice pending", error);
+                            res.err(error);
+                        }
+                    });
+                } else {
+                    res.ok();
+                }
+            }
             @Override public void onFailed(String msg) { res.err(msg); }
         });
     }

@@ -42,10 +42,11 @@ public class OtcConsentTest {
         OtcController c=new OtcController(node,store,swaps,mock(OtcController.Ui.class));
         c.setSelf(crypto,identity,"0x1234","0x"+"12".repeat(20));return c;
     }
-    OtcDb.Deal create(String ref,String status) {
+    OtcDb.Deal create(String ref,String status) { return create(ref, status, OtcOffer.LP_SELLS_MINIMA); }
+    OtcDb.Deal create(String ref,String status,String side) {
         OtcDb.Deal d=new OtcDb.Deal();d.ref=ref;d.currency="mxusdt";d.role=OtcDb.ROLE_INSTIGATOR;
         d.peerCommsId="peer";d.peerMinimaPk="0x5678";d.peerEthAddr="0x"+"34".repeat(20);
-        d.side=OtcOffer.LP_SELLS_MINIMA;d.amount="2";d.price="3";d.status=status;d.whoseTurn=OtcDb.TURN_ME;
+        d.side=side;d.amount="2";d.price="3";d.status=status;d.whoseTurn=OtcDb.TURN_ME;
         assertTrue(db.createDeal(d));assertTrue(OtcDb.sameSnapshot(d,db.getDeal(ref)));return d;
     }
     void change(OtcDb.Deal before,java.util.function.Consumer<OtcDb.Deal> edit) {
@@ -171,6 +172,29 @@ public class OtcConsentTest {
             assertEquals(hash,db.msgs(agreed.ref).get(0).hash);
         }
     }
+    @Test public void retryAnnouncesExistingBuyHashToMakerOnlyForUsdtFirstLeg() {
+        for (String side : new String[]{OtcOffer.LP_SELLS_MINIMA, OtcOffer.LP_BUYS_MINIMA}) {
+            String hash = (OtcOffer.LP_SELLS_MINIMA.equals(side) ? "ab" : "cd").repeat(32);
+            OtcDb.Deal deal = create(side, OtcDb.ST_EXECUTING, side);
+            change(deal, latest -> latest.hash = hash);
+            when(engine.swapStatus(hash)).thenReturn(SwapDb.ST_STARTED);
+            List<CommsTransport.SendCb> sends = new ArrayList<>();
+            try (MockedStatic<CommsTransport> transport = hold(sends);
+                 MockedStatic<SwapTake> notice = mockStatic(SwapTake.class)) {
+                controller.expireStale(System.currentTimeMillis());
+                assertEquals(1, sends.size());
+                sends.get(0).onSent("0x" + "11".repeat(32));
+                if (OtcOffer.LP_SELLS_MINIMA.equals(side)) {
+                    notice.verify(() -> SwapTake.send(eq(node), eq(crypto), eq("peer"), eq("me"),
+                            eq(hash), eq(TradingContext.MXUSDT), any()));
+                } else {
+                    notice.verifyNoInteractions();
+                }
+                verify(engine, never()).executeOtcDeal(any(), any());
+            }
+        }
+    }
+
     @Test public void staleOrInvalidPreparationCannotAuthorizeSubmission() {
         OtcDb.Deal d=create("preparation",OtcDb.ST_AGREED);controller.executeDeal(d);
         SwapEngine.StartCb cb=callback(engine);
