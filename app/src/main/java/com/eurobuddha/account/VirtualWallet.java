@@ -51,7 +51,11 @@ import java.util.function.BooleanSupplier;
 public final class VirtualWallet {
 
     /** A blocking node call returning the node's full JSON reply. Throws on transport failure. */
-    public interface Node { JSONObject call(String command) throws Exception; }
+    public interface Node {
+        JSONObject call(String command) throws Exception;
+        default int transactionLinkHexLimit() { return MAX_POST_HEX; }
+        default boolean supportsStatelessTxnCheck() { return false; }
+    }
 
     /** How many account keys exist. Durable. */
     public interface Store {
@@ -105,6 +109,18 @@ public final class VirtualWallet {
      *  reply over ~131K chars kills the receiving process on stock Minima Core — so the posted hex stays ≤ 40K
      *  (≈ 3 signatures + a handful of coin proofs). Measured on 1.1.2.31: 46,456 hex → 54,418 chars of TxPoW JSON. */
     public static final int MAX_POST_HEX = 40_000;
+    // Stock's 65,536-byte TxPoW ceiling, with room for the TxnRow envelope.
+    private static final int MAX_PAIRED_POST_HEX = (65_536 + 512) * 2;
+    private static final int TRANSACTION_COMMAND_OVERHEAD = 128;
+
+    public static int transactionHexLimit(int maxCommandChars) {
+        if (maxCommandChars <= MAX_POST_HEX + TRANSACTION_COMMAND_OVERHEAD) return MAX_POST_HEX;
+        return Math.min(MAX_PAIRED_POST_HEX, maxCommandChars - TRANSACTION_COMMAND_OVERHEAD);
+    }
+
+    private int linkHexLimit() {
+        return Math.max(MAX_POST_HEX, Math.min(MAX_PAIRED_POST_HEX, node.transactionLinkHexLimit()));
+    }
     /** Inputs one send / consolidate may spend, so a signed transaction fits {@link #MAX_POST_HEX}. */
     public static final int MAX_SEND_INPUTS = 8, MAX_CONSOLIDATE_INPUTS = 6;
     /** A signature of a 128×4 TreeKey, hex chars (measured on a 1.1.2.31 Signature: 4 SignatureProofs). */
@@ -1079,7 +1095,7 @@ public final class VirtualWallet {
             Set<Integer> unsigned = new HashSet<>(needed);
             for (Coin c : t.getAllInputs()) { int k = indexOfAddress(c.getAddress().to0xString()); if (k >= 0 && !w.isSignedBy(keys.publicKey(k))) unsigned.add(k); }
             int estimate = hex(r).length() + unsigned.size() * SIG_HEX_ESTIMATE + proofEstimate(r);
-            if (estimate > MAX_POST_HEX)
+            if (estimate > linkHexLimit())
                 return new JSONObject().put("error", "Transaction too large for the node link (~" + estimate + " chars) — use fewer coins. Nothing was signed.");
             if (!store.recordSigned(norm(t.getTransactionID().to0xString())))   // durable BEFORE any signature exists
                 return new JSONObject().put("error", "Could not record this signature on the phone. Nothing was signed.");
@@ -1377,7 +1393,7 @@ public final class VirtualWallet {
         refreshProofs(r);
         TxnRow out = new TxnRow(freshId(), r.getTransaction(), r.getWitness());
         String hex = hex(out);
-        if (hex.length() > MAX_POST_HEX) return fail("txnpost", "Transaction too large for the node link (" + hex.length() + " chars) — split it. Nothing was posted.");
+        if (hex.length() > linkHexLimit()) return fail("txnpost", "Transaction too large for the node link (" + hex.length() + " chars) — split it. Nothing was posted.");
         JSONObject res;
         try { res = node.call("postfrom data:" + hex + " mine:false"); }
         catch (Exception noAnswer) {
@@ -1656,6 +1672,7 @@ public final class VirtualWallet {
         JSONObject resp = new JSONObject();
         if (p.b("showtxn", false)) resp.put("txn", new JSONObject(r.toJSON().toString()));
         resp.put("data", hex(r));
+        resp.put("maxLinkHex", linkHexLimit());
         return ok("txnexport", resp);
     }
 
@@ -1683,18 +1700,21 @@ public final class VirtualWallet {
         return ok("txnlist", all);
     }
 
-    /** The node checks the transaction (scripts, signatures, proofs) without ever holding OUR copy: it gets an
-     *  exported snapshot under a fresh id, checks it, and drops it. Another app swapping that snapshot can only make
-     *  the CHECK lie — we never sign or post the node's copy. */
+    /** A capable node checks the signed snapshot in memory. Older nodes check a temporary imported copy.
+     *  Only the Trading Account's own row can be posted. */
     private JSONObject txnCheck(P p) throws Exception {
         TxnRow r = row(p);
         String data = hex(r);
-        if (data.length() > MAX_POST_HEX) return fail("txncheck", "Transaction too large to check over the node link (" + data.length() + " chars).");
+        if (data.length() > linkHexLimit()) return fail("txncheck", "Transaction too large to check over the node link (" + data.length() + " chars).");
+        if (node.supportsStatelessTxnCheck()) return node.call("txncheck data:" + data);
         String tmp = freshId();
-        JSONObject imp = node.call("txnimport id:" + tmp + " data:" + data);
-        if (!imp.optBoolean("status")) return imp;
-        try { return node.call("txncheck id:" + tmp); }
-        finally { try { node.call("txndelete id:" + tmp); } catch (Exception ignored) { } }
+        try {
+            JSONObject imp = node.call("txnimport id:" + tmp + " data:" + data);
+            if (!imp.optBoolean("status")) return imp;
+            return node.call("txncheck id:" + tmp);
+        } finally {
+            try { node.call("txndelete id:" + tmp); } catch (Exception ignored) { }
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------- helpers

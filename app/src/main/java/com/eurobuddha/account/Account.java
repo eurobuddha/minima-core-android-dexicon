@@ -197,7 +197,19 @@ public final class Account {
         };
         this.app = app; this.sp = sp; this.seenKey = "seen_coins_" + fp[0];
         current = node;
-        wallet = new VirtualWallet(cmd -> blocking(current, cmd), keys, store, config.contracts);
+        wallet = new VirtualWallet(new VirtualWallet.Node() {
+            @Override public JSONObject call(String command) throws Exception {
+                return blocking(current, command);
+            }
+            @Override public int transactionLinkHexLimit() {
+                Transport link = current;
+                return link == null ? VirtualWallet.MAX_POST_HEX : link.transactionLinkHexLimit();
+            }
+            @Override public boolean supportsStatelessTxnCheck() {
+                Transport link = current;
+                return link != null && link.supportsStatelessTxnCheck();
+            }
+        }, keys, store, config.contracts);
     }
 
     /** The account, once set up on this phone; null until then. */
